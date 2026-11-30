@@ -1,0 +1,7 @@
+mysql-connector-python>=8.0
+pandas
+numpy
+matplotlib
+scipy
+tabulate
+xlrd

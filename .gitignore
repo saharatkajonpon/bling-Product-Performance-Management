@@ -1,0 +1,29 @@
+/data/*
+!/data/team_demo/
+/data/team_demo/*
+!/data/team_demo/*.csv
+/backup/
+/logs/
+/output/
+/tests/*.sqlite
+/tests/test_import/
+__pycache__/
+*.pyc
+.env
+.env.*
+*_private.*
+/work/
+.ipynb_checkpoints/
+/data/raw_private/
+*_private.ipynb
+
+# ---- กันเพิ่มก่อนขึ้น GitHub (public) ----
+/bling_code_backup/
+/images/products/
+/images/brand/
+/docs/*.pdf
+CLAUDE.md
+# ข้อมูลทีม (ได้จากข้อมูลจริง) ยังไม่ขึ้น จนกว่าจะแปลงข้อมูลตามขั้นที่ 4 เสร็จ
+/data/team_demo/
+*.sqlite
+*.xlsx
