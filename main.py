@@ -1,0 +1,205 @@
+"""
+main.py : โปรแกรมหลัก "ระบบวิเคราะห์สุขภาพสินค้า" (Python + MySQL)
+ผู้ใช้เปิดโปรแกรมนี้ที่เดียว แล้วเลือกทุกอย่างจากเมนู ไม่ต้องเปิด MySQL Workbench หรือ Notepad
+
+วิธีเปิด:   python main.py
+โหมดทดสอบ (ไม่ต้องมี MySQL):   python main.py --test
+"""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+
+from modules.settings import CFG, save_value, path  # noqa: E402
+
+if "--test" in sys.argv:
+    CFG["DB_ENGINE"] = "sqlite"
+
+from modules.db import DB  # noqa: E402
+from modules import crud, views, insights, health, textlog, importer, sqlview, present  # noqa: E402
+from modules.ui import title, section, ask, confirm, pause, table  # noqa: E402
+
+MENU = [
+    ("P", "🎤 โหมดพรีเซนต์ (ER → SQL ทีละขั้น → Insight ทีละคน → CRUD → AI)"),
+    ("1", "📊 ภาพรวม: ดัน / จับตา / หยุด / เคลียร์"),
+    ("2", "🔎 ดูสินค้า 1 ตัว (ดาว · คำตัดสิน · สิ่งที่ต้องทำ)"),
+    ("3", "📋 รายการสินค้าตามคำตัดสิน (ดัน / หยุด / เคลียร์ / ...)"),
+    ("4", "💡 Insight + แผนทำต่อ"),
+    ("5", "⚙️  คำนวณสุขภาพสินค้าใหม่"),
+    ("6", "✅ ตรวจข้อความขัดกัน"),
+    ("7", "✏️  จัดการข้อมูล (เพิ่ม / ดู / แก้ / ลบ)"),
+    ("8", "💾 สำรองข้อมูล / ส่งออก dump / ดู log"),
+    ("9", "🛠️  ตั้งค่าระบบ (สร้างฐานข้อมูล · นำเข้า · ปิดชื่อข้อมูล · ER diagram)"),
+    ("S", "🧭 สรุปคำตอบ 3 คำถามของกลุ่ม (ทุก insight บนหน้าเดียว)"),
+    ("E", "🗂️  ดู ER diagram"),
+    ("0", "ออก"),
+]
+
+
+def menu_insights(db):
+    while True:
+        title("Insight + แผนทำต่อ")
+        print(f"  1. สินค้าจมโดยไม่รู้ตัว -> เคลียร์ตัวไหนก่อน          ({CFG['MEMBER_1']})")
+        print(f"  2. เคลียร์ด้วยส่วนลดเท่าไหร่ถึงได้ผล               ({CFG['MEMBER_2']})")
+        print(f"  3. ดันที่สาขาไหน -> ย้ายตัวโชว์ตัวไหนไปไหน          ({CFG['MEMBER_3']})")
+        print(f"  4. คำตัดสิน ดัน/หยุด ทายถูกจริงไหม (ทดสอบย้อนหลัง)   ({CFG['MEMBER_3']})")
+        print("  ── เสริม ──")
+        print(f"  5. ดันด้วยการมีของ: ยอดที่เสียไปเพราะของขาด         ({CFG['MEMBER_2']})")
+        print(f"  6. สัญญาณเตือน: สินค้าที่หลุดจาก 'ดัน' ใน 3 ด.       ({CFG['MEMBER_1']})")
+        print(f"  7. สินค้าใหม่ดาวรุ่ง: ตัวไหนควรดันต่อ                ({CFG['MEMBER_3']})")
+        print("  8. ทดสอบย้อนหลังใหม่ (ใช้เวลาสักครู่)")
+        print("  0. กลับ")
+        c = ask("เลือก")
+        if c == "0":
+            return
+        fn = {"1": insights.insight1, "2": insights.insight2, "3": insights.insight3,
+              "4": insights.insight4, "5": insights.insight5, "6": insights.insight6,
+              "7": insights.insight7}.get(c)
+        if fn:
+            fn(db, show_sql=True)
+            pause()
+        elif c == "8":
+            insights.run_backtest(db)
+            pause()
+
+
+def menu_backup(db):
+    while True:
+        title("สำรองข้อมูล / ส่งออก / log")
+        print("  1. สำรองทุกตารางเป็น CSV (backup/วันเวลา/)")
+        print("  2. ส่งออกไฟล์ dump .sql (สำหรับส่งอาจารย์)")
+        print("  3. ดู log 20 บรรทัดล่าสุด (logs/activity_log.txt)")
+        print("  0. กลับ")
+        c = ask("เลือก")
+        if c == "0":
+            return
+        if c == "1":
+            folder, n = textlog.backup_tables(db)
+            print(f"  ✅ สำรอง {n} แถว -> {folder}")
+        elif c == "2":
+            name = ask("ชื่อไฟล์", "ลำดับพรีเซนต์_ชื่อกลุ่ม_database.sql")
+            out, n = textlog.export_dump(db, name)
+            print(f"  ✅ {out} ({n} แถว)")
+        elif c == "3":
+            for line in textlog.read_log(20):
+                print("  " + line)
+        pause()
+
+
+def menu_setup(db):
+    while True:
+        title("ตั้งค่าระบบ")
+        print(f"  ฐานข้อมูล: {CFG['DB_ENGINE']} · {CFG.get('DB_NAME')} @ {CFG.get('DB_HOST')}")
+        print("  1. สร้างฐานข้อมูลใหม่ (ลบตารางเดิมทั้งหมด)")
+        print("  2. นำเข้าข้อมูลจาก CSV (data/import/) · ล้างแล้วนำเข้าใหม่ หรือ เพิ่มเดือนใหม่ต่อจากเดิม")
+        print("  3. ปิดชื่อข้อมูลจริง (data/raw_private/ -> data/import/)")
+        print("  4. วาด ER diagram ใหม่ (output/ER_diagram.png)")
+        print("  5. แก้ค่าใน config.txt (น้ำหนักดาว, เกณฑ์, ชื่อสมาชิก)")
+        print("  0. กลับ")
+        c = ask("เลือก")
+        if c == "0":
+            return
+        try:
+            if c == "1" and confirm("ลบตารางเดิมทั้งหมดแล้วสร้างใหม่"):
+                textlog.backup_tables(db) if db.table_exists("product") else None
+                db.drop_all()
+                db.run_file(path("sql", "01_schema.sql"))
+                textlog.log("สร้างฐานข้อมูลใหม่", "01_schema.sql")
+                print("  ✅ สร้างตารางแล้ว ต่อด้วยข้อ 2 นำเข้าข้อมูล")
+            elif c == "2":
+                folder = ask("โฟลเดอร์", path("data", "import"))
+                mode = ask("1 = ล้างข้อมูลเดิมแล้วนำเข้าใหม่ทั้งหมด · 2 = เพิ่มข้อมูลใหม่ต่อจากของเดิม (เช่น เดือนล่าสุด)", "2")
+                if mode == "1" and not confirm("ลบข้อมูลเดิมทั้งหมด (สำรองไว้ให้ก่อน)"):
+                    continue
+                counts = importer.import_folder(db, folder, replace=(mode == "1"))
+                table([{"t": k, "n": v} for k, v in counts.items()], [("t", "ตาราง"), ("n", "แถว")])
+                if confirm("คำนวณสุขภาพสินค้าเลยไหม"):
+                    health.run_analysis(db)
+            elif c == "3":
+                from modules.mask_data import mask
+                n_files, n_prod, warn = mask()
+                print(f"  ✅ ปิดชื่อ {n_files} ไฟล์ {n_prod} สินค้า -> data/import/")
+                for w in warn:
+                    print(f"  ⚠️ {w}")
+                print("  ⚠️ ห้ามส่งโฟลเดอร์ data/raw_private/ (มีตารางเทียบรหัสจริง)")
+            elif c == "4":
+                from modules.er_diagram import draw
+                print(f"  ✅ {draw()}")
+            elif c == "5":
+                for k in ["W_MONEY", "W_SPEED", "W_STEADY", "PEER_MIN", "TIER_MIN", "STUCK_MONTH",
+                          "DROP_PCT", "HEAVY_DISC", "MEMBER_1", "MEMBER_2", "MEMBER_3", "SHOW_CHARTS"]:
+                    v = ask(f"  {k}", CFG.get(k))
+                    if v != CFG.get(k):
+                        save_value(k, v)
+                        textlog.log("แก้ config.txt", f"{k} = {v}")
+                print("  ✅ บันทึกใน config.txt แล้ว (ค่าคำนวณมีผลเมื่อคำนวณใหม่ เมนู 5)")
+        except Exception as e:     # แสดงข้อผิดพลาดแบบอ่านง่าย ไม่ปิดโปรแกรม
+            print(f"  ❌ {e}")
+            textlog.log("ผิดพลาด", f"ตั้งค่าข้อ {c}: {e}")
+        pause()
+
+
+def main():
+    print(f"\n  {CFG.get('PROJECT_NAME', 'Product Health')} · กลุ่ม {CFG.get('GROUP_NAME', '')} (Python + MySQL)")
+    if CFG["DB_ENGINE"] == "sqlite":
+        print("  ⚠️ โหมดทดสอบ (SQLite) ไม่ใช่ฐานข้อมูลจริง")
+    db = DB().connect(create_db=True)
+    textlog.log("เปิดโปรแกรม", f"{CFG['DB_ENGINE']}")
+    if not db.table_exists("product"):
+        print("  ยังไม่มีตาราง: ไปที่เมนู 9 > 1 สร้างฐานข้อมูล แล้ว 9 > 2 นำเข้าข้อมูล")
+    actions = {
+        "1": views.overview, "2": views.product_card, "3": views.product_list,
+        "4": menu_insights, "7": crud.menu, "8": menu_backup, "9": menu_setup,
+    }
+    while True:
+        title("เมนูหลัก")
+        for k, label in MENU:
+            print(f"  {k}. {label}")
+        c = ask("เลือก")
+        if c == "0":
+            textlog.log("ปิดโปรแกรม")
+            db.close()
+            print("  ลาก่อนค่ะ")
+            return
+        try:
+            if c == "5":
+                section("คำนวณ (SQL 6 ขั้น)")
+                if ask("โชว์ SQL ทีละขั้นไหม (y/n)", "n").lower() == "y":
+                    m = sqlview.run_step_by_step(db)
+                    n = db.one("SELECT COUNT(*) AS n FROM product_health WHERE as_of_month_no = ?", (m,))["n"]
+                    textlog.log("คำนวณสุขภาพสินค้า (ทีละขั้น)", f"ข้อมูลถึง {importer.no_to_ym(m)} | {n} สินค้า")
+                else:
+                    m, n = health.run_analysis(db)
+                print(f"  ✅ คำนวณ {n} สินค้า ข้อมูลถึง {importer.no_to_ym(m)}")
+                pause()
+            elif c.upper() == "P":
+                present.run(db)
+                pause()
+            elif c.upper() == "S":
+                present.summary(db)
+                pause()
+            elif c.upper() == "E":
+                present.show_er()
+                pause()
+            elif c == "6":
+                rows = health.run_checks(db)
+                if rows:
+                    table(rows, [("check_name", "ข้อขัดกัน"), ("product_id", "รหัส"), ("detail", "รายละเอียด")])
+                else:
+                    print("  ✅ ไม่พบข้อความขัดกัน (ตรวจทุกสินค้า)")
+                pause()
+            elif c in actions:
+                actions[c](db)
+                if c in ("1", "2", "3"):
+                    pause()
+        except KeyboardInterrupt:
+            print("\n  (ยกเลิก)")
+        except Exception as e:
+            print(f"  ❌ เกิดข้อผิดพลาด: {e}")
+            textlog.log("ผิดพลาด", f"เมนู {c}: {e}")
+            pause()
+
+
+if __name__ == "__main__":
+    main()
