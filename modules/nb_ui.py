@@ -633,27 +633,51 @@ def _dl(d):
 
 
 def _donut_svg(items, center_n, center_label):
-    """วงแหวนสัดส่วน 4 กลุ่ม (เส้นโค้งมน เว้นช่องระหว่างกลุ่ม) · ตรงกลางบอกจำนวนรวม · คลิกแต่ละช่วงเพื่อดูรายชื่อ"""
-    total = sum(x["n"] for x in items) or 1
-    r, sw = 84.0, 22.0
-    circ = 2 * math.pi * r
-    gap = 6.0 if sum(1 for x in items if x["n"] > 0) > 1 else 0.0
-    parts = [f'<circle cx="120" cy="120" r="{r}" fill="none" stroke="rgba(0,0,0,.06)" stroke-width="{sw}"/>']
-    off = 0.0
-    for x in items:
-        if x["n"] <= 0:
-            continue
-        seg = circ * x["n"] / total
-        dash = max(seg - gap, 0.5)
+    """วงแหวนกระจกพร้อมสัดส่วนเดิมและทางลัดไปยังสินค้าของแต่ละกลุ่ม"""
+    from uuid import uuid4
+
+    visible = [x for x in items if x["n"] > 0]
+    total = sum(x["n"] for x in visible)
+    radius, width = 86, 23
+    sheen = f"ov-sheen-{uuid4().hex}"
+    activate = ("if(event.key==='Enter'||event.key===' '){event.preventDefault();"
+                "this.dispatchEvent(new MouseEvent('click',{bubbles:true}));}")
+    parts = [
+        f'<defs><linearGradient id="{sheen}" x1="0" y1="0" x2="0" y2="1">'
+        '<stop stop-color="#fff" stop-opacity=".42"/><stop offset=".48" stop-color="#fff" stop-opacity=".08"/>'
+        '<stop offset=".66" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#151515" stop-opacity=".16"/>'
+        '</linearGradient></defs>',
+        '<circle class="ov-dn-disc" cx="120" cy="120" r="66"/>',
+        f'<circle class="ov-dn-track" cx="120" cy="120" r="{radius}" fill="none" stroke-width="{width}"/>',
+    ]
+
+    def point(angle):
+        return f"{120 + radius * math.sin(angle):.3f} {120 - radius * math.cos(angle):.3f}"
+
+    angle = 0.0
+    for index, item in enumerate(visible):
+        span = math.tau * item["n"] / total
+        rounded = span * radius >= 2 * width
+        if len(visible) == 1:
+            shape = f'circle cx="120" cy="120" r="{radius}" transform="rotate(-90 120 120)"'
+        else:
+            inset = math.asin((width + 4) / (2 * radius)) if rounded else min(.022, span * .12)
+            sweep = span - 2 * inset
+            shape = (f'path d="M {point(angle + inset)} A {radius} {radius} 0 '
+                     f'{int(sweep > math.pi)} 1 {point(angle + span - inset)}"')
+        label = _e(f'{_dl(item["d"])} · {item["n"]:,} ตัว ({100 * item["n"] / total:.1f}%)')
+        cap = "round" if rounded else "butt"
+        layers = (f'fill="none" stroke-width="{width}" stroke-linecap="{cap}" pathLength="1"')
         parts.append(
-            f'<circle class="ov-arc" cx="120" cy="120" r="{r}" fill="none" stroke="{x["c"]}" stroke-width="{sw}" '
-            f'stroke-linecap="round" stroke-dasharray="{dash:.2f} {circ - dash:.2f}" stroke-dashoffset="{-off:.2f}" '
-            f'transform="rotate(-90 120 120)" {_bus_attr("dec:" + x["d"])}>'
-            f'<title>{_e(_dl(x["d"]))}: {x["n"]:,} ตัว ({100 * x["n"] / total:.1f}%)</title></circle>')
-        off += seg
-    parts.append(f'<text x="120" y="114" text-anchor="middle" class="ov-dn-num">{center_n:,}</text>'
-                 f'<text x="120" y="140" text-anchor="middle" class="ov-dn-lab">{_e(center_label)}</text>')
-    return f'<svg class="ov-donut" viewBox="0 0 240 240" role="img" aria-label="สัดส่วนสินค้า 4 กลุ่ม">{"".join(parts)}</svg>'
+            f'<g class="ov-arc" role="button" tabindex="0" aria-label="{label}" '
+            f'style="--arc-delay:{index * 90}ms" {_bus_attr("dec:" + item["d"])} onkeydown="{activate}">'
+            f'<title>{label}</title><{shape} {layers} class="ov-arc-color" stroke="{item["c"]}"/>'
+            f'<{shape} {layers} class="ov-arc-sheen" stroke="url(#{sheen})" aria-hidden="true"/></g>'
+        )
+        angle += span
+    parts.append(f'<g class="ov-dn-center"><text x="120" y="116" text-anchor="middle" class="ov-dn-num">{center_n:,}</text>'
+                 f'<text x="120" y="139" text-anchor="middle" class="ov-dn-lab">{_e(center_label)}</text></g>')
+    return f'<svg class="ov-donut" viewBox="0 0 240 240" role="group" aria-label="สัดส่วนสินค้า 4 กลุ่ม">{"".join(parts)}</svg>'
 
 
 def _overview_pie_svg(items):
@@ -737,12 +761,13 @@ def overview_visual(db=None):
     ended = int(g("เลิกขายแล้ว", "n"))
     pie_items = [{"d": d, "n": int(g(d, "n")), "c": DEC_COLOR[d], "ct": DEC_TEXT[d], "met": met, "act": act}
                  for d, _, met, act in cards]
-    n4 = sum(x["n"] for x in pie_items) or 1
+    n4 = sum(x["n"] for x in pie_items)
+    share_total = n4 or 1
     leg_html = "".join(
         f'<div class="ov-leg-row" {_bus_attr("dec:" + x["d"])} title="คลิกเพื่อดูรายชื่อสินค้า">'
         f'<span class="ov-dot" style="background:{x["c"]}"></span>'
         f'<div class="ov-leg-main"><div class="ov-leg-top"><b>{_e(x["d"])}</b>'
-        f'<span class="ov-leg-num" style="color:{x["ct"]}">{x["n"]:,} ตัว <small>({100 * x["n"] / n4:.1f}%)</small></span></div>'
+        f'<span class="ov-leg-num" style="color:{x["ct"]}">{x["n"]:,} ตัว <small>({100 * x["n"] / share_total:.1f}%)</small></span></div>'
         f'<div class="ov-leg-sub">{_e(x["met"])} · <span style="color:{x["ct"]}">→ {_e(x["act"])}</span></div></div></div>'
         for x in pie_items)
     pie_note = (f"สัดส่วน 4 กลุ่มหลัก ({n4:,} ตัว)"
@@ -753,8 +778,8 @@ def overview_visual(db=None):
         f'<div class="ov-g-row" {_bus_attr("dec:" + x["d"])} title="คลิกเพื่อดูรายชื่อสินค้า">'
         f'<span class="ov-dot" style="background:{x["c"]}"></span>'
         f'<div class="ov-g-main"><div class="ov-g-top"><b>{_e(_dl(x["d"]))}</b>'
-        f'<span class="ov-g-num" style="color:{x["ct"]}">{x["n"]:,} <small>ตัว · {100 * x["n"] / n4:.0f}%</small></span></div>'
-        f'<div class="ov-g-bar"><i style="width:{100 * x["n"] / n4:.1f}%;background:{x["c"]}"></i></div>'
+        f'<span class="ov-g-num" style="color:{x["ct"]}">{x["n"]:,} <small>ตัว · {100 * x["n"] / share_total:.0f}%</small></span></div>'
+        f'<div class="ov-g-bar"><i style="width:{100 * x["n"] / share_total:.1f}%;background:{x["c"]}"></i></div>'
         f'<div class="ov-g-sub">→ {_e(x["act"])}</div></div></div>'
         for x in pie_items)
     seg_js = ("var w=this.closest('.ov-sec');if(!w)return;"
@@ -1791,8 +1816,26 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .ov-g-body{display:flex;align-items:center;gap:22px;flex-wrap:wrap;position:relative}
 .ov-g-donut{flex:0 0 210px;display:flex;justify-content:center}
 .ov-donut{width:210px;height:210px;background:transparent !important;border-radius:0 !important}
-.ov-arc{cursor:pointer;transition:stroke-width .15s,opacity .15s}
-.ov-arc:hover{stroke-width:27px}
+.ov-dn-track{stroke:rgba(35,41,45,.09)}
+.ov-dn-disc{fill:rgba(255,255,255,.32);stroke:rgba(255,255,255,.7)}
+.ppm-shell.theme-dark .ov-dn-track{stroke:rgba(255,255,255,.12)}
+.ppm-shell.theme-dark .ov-dn-disc{fill:rgba(255,255,255,.035);stroke:rgba(255,255,255,.1)}
+.ov-arc{cursor:pointer}
+.ov-arc-color{filter:drop-shadow(0 2px 2px rgba(12,22,32,.15));transition:filter .18s}
+.ov-arc-sheen,.ov-dn-center{pointer-events:none}
+.ov-arc:hover .ov-arc-color,.ov-arc:focus-visible .ov-arc-color{filter:brightness(1.12) drop-shadow(0 3px 4px rgba(12,22,32,.28))}
+.ov-sec.is-pie .ov-glass{animation:ov-glass-in .42s cubic-bezier(.22,.72,.24,1) both}
+.ov-sec.is-pie .ov-glass:nth-child(2){animation-delay:.07s}
+.ov-sec.is-pie .ov-arc > :is(path,circle){stroke-dasharray:1 1;animation:ov-arc-in .62s cubic-bezier(.22,.72,.24,1) var(--arc-delay) both}
+.ov-sec.is-pie .ov-g-bar i{transform-origin:left center;animation:ov-bar-in .55s cubic-bezier(.22,.72,.24,1) .12s both}
+.ov-sec.is-pie .ov-dn-center{animation:ov-glass-in .36s ease-out .08s both}
+@keyframes ov-glass-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+@keyframes ov-arc-in{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes ov-bar-in{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@media (prefers-reduced-motion:reduce){
+ .ov-sec.is-pie :is(.ov-glass,.ov-arc > :is(path,circle),.ov-g-bar i,.ov-dn-center){animation:none}
+ .ov-arc-color{transition:none}
+}
 .ov-dn-num{font-size:34px;font-weight:700;fill:var(--pearl-ink);font-family:Inter,'Noto Sans Thai',sans-serif}
 .ov-dn-lab{font-size:13px;fill:var(--pearl-muted);font-family:Inter,'Noto Sans Thai',sans-serif}
 .ov-g-list{flex:1;min-width:240px;display:flex;flex-direction:column;gap:6px}
