@@ -622,7 +622,7 @@ SCOPE_SQL = "(p.status = 'ACTIVE' OR h.stock_qty > 0 OR COALESCE(sn.display_qty,
 SCOPE_NOTE = "นับเฉพาะตัวที่ยังขายอยู่ (ACTIVE) หรือยังมีของในคลัง / ตัวโชว์ / Repeat รอเข้า"
 DEC_COLOR = {"ดัน": "#16A34A", "จับตา": "#F59E0B", "หยุด": "#EF4444", "เคลียร์": "#0EA5E9"}
 DEC_TEXT = {"ดัน": "#15803D", "จับตา": "#D97706", "หยุด": "#DC2626", "เคลียร์": "#0284C7"}
-DEC_BG = {"ดัน": "#E6F6EA", "จับตา": "#FEF4DC", "หยุด": "#FDE9E9", "เคลียร์": "#E2F2FB"}     # สีพื้นการ์ดโทนอ่อน
+DEC_BG = {"ดัน": "#C9EDD3", "จับตา": "#FCE19C", "หยุด": "#F8C9C6", "เคลียร์": "#C6E5F7"}     # สีพื้นการ์ด (โทนสติกเกอร์ อ่อนแต่ชัด)
 # ชื่อที่แสดงบนจอ (ค่าในฐานข้อมูลยังเป็น ดัน/จับตา/หยุด/เคลียร์) · ชื่อ = สถานการณ์ · บรรทัด → ใต้การ์ด = สิ่งที่ต้องทำ
 DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ยอดตก", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง", "เลิกขายแล้ว": "เลิกขายแล้ว"}
 
@@ -1889,6 +1889,21 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 </style>
 """
 
+# ===== ripple ตอนกดปุ่มทั้งระบบ: ติดตั้งตัวฟังคลิกครั้งเดียวต่อหน้า (ผ่าน img onerror เพราะ HTML widget ไม่รัน <script>) =====
+_RIPPLE_JS = (
+    "if(!window.__blingRipple){window.__blingRipple=1;"
+    "var SEL='button,.jupyter-button,.widget-toggle-button,.oc,.pc,.tk2,.ov-seg-btn,a.pi-dl,.pz-t,.ppm-ctrl-b';"
+    "document.addEventListener('pointerdown',function(ev){"
+    "var el=ev.target.closest&&ev.target.closest(SEL);"
+    "if(!el||!el.closest('.ppm-shell,.ppm-modal')||el.disabled)return;"
+    "var r=el.getBoundingClientRect(),d=Math.max(r.width,r.height)*2.2,s=document.createElement('span');"
+    "s.className='ppm-ripple';s.style.width=s.style.height=d+'px';"
+    "s.style.left=(ev.clientX-r.left-d/2)+'px';s.style.top=(ev.clientY-r.top-d/2)+'px';"
+    "if(getComputedStyle(el).position==='static')el.style.position='relative';"
+    "el.classList.add('ppm-rp-host');el.appendChild(s);"
+    "setTimeout(function(){s.remove();},650);},true);}"
+)
+
 # ===== รอบ 7: การ์ด 4 กลุ่มพื้นสีอ่อน · กรอบเลื่อน "ดูเพิ่มเติม" · ปุ่ม + เพิ่มสินค้า · pop-up SQL · หน้าราคาโปร =====
 R7_CSS = """<style>
 .ppm-shell .ppm .ocs .oc{background:var(--bg) !important;background-color:var(--bg) !important;box-shadow:none !important;
@@ -1986,6 +2001,26 @@ R7_CSS = """<style>
 .ppm-shell .ppm-promo-filter{align-items:center !important;gap:10px;margin:0 0 10px !important}
 .pi-flab{font-size:12.5px;font-weight:600;color:var(--pearl-muted);letter-spacing:.02em}
 @media (max-width:900px){.ppm-shell .ap-grid{grid-template-columns:1fr}}
+/* การ์ด 4 กลุ่ม แบบป้ายสติกเกอร์: ขอบหมึกหนา + เงาทึบเยื้องขวาล่าง + ตัวอักษรหมึกเข้ม (ตามรูปตัวอย่างของ Boss) */
+.ppm-shell .ppm .ocs{gap:16px !important;padding:2px 6px 8px 2px}
+.ppm-shell .ppm .ocs .oc{border:2.5px solid #2B1A12 !important;border-radius:14px !important;
+ box-shadow:5px 6px 0 #2B1A12 !important;transition:transform .12s ease,box-shadow .12s ease !important}
+.ppm-shell .ppm .ocs .oc:hover{transform:translate(-2px,-2px) !important;box-shadow:7px 8px 0 #2B1A12 !important;border-color:#2B1A12 !important}
+.ppm-shell .ppm .ocs .oc:active{transform:translate(4px,5px) !important;box-shadow:1px 1px 0 #2B1A12 !important}
+.ppm-shell .ppm .ocs .oc .oh b{color:#2B1A12 !important;font-size:15px !important;font-weight:700 !important}
+.ppm-shell .ppm .ocs .oc .on,.ppm-shell .ppm .ocs .oc .on small{color:#2B1A12 !important;font-weight:800 !important}
+.ppm-shell .ppm .ocs .oc .om{color:#3A2A20 !important}
+.ppm-shell .ppm .ocs .oc .oa{color:#2B1A12 !important;font-weight:700 !important}
+.ppm-shell.theme-dark .ppm .ocs .oc{border-color:#F2E6D8 !important;box-shadow:5px 6px 0 #F2E6D8 !important}
+.ppm-shell.theme-dark .ppm .ocs .oc:hover{box-shadow:7px 8px 0 #F2E6D8 !important;border-color:#F2E6D8 !important}
+.ppm-shell.theme-dark .ppm .ocs .oc .oh b,.ppm-shell.theme-dark .ppm .ocs .oc .on,.ppm-shell.theme-dark .ppm .ocs .oc .on small,
+.ppm-shell.theme-dark .ppm .ocs .oc .oa{color:#FFF6EA !important}
+/* ripple ตอนกดปุ่ม (ทั้งระบบ) */
+.ppm-rp-host{overflow:hidden !important}
+.ppm-shell .ppm .ocs .oc.ppm-rp-host{overflow:hidden !important}
+.ppm-ripple{position:absolute;border-radius:50%;pointer-events:none;background:currentColor;opacity:.22;transform:scale(0);
+ animation:ppm-rip .6s ease-out forwards;z-index:0}
+@keyframes ppm-rip{to{transform:scale(1);opacity:0}}
 </style>
 """
 
@@ -3113,7 +3148,8 @@ def app(db=None):
         '<div class="ppm-ctrl">'
         f'<button class="ppm-ctrl-b ppm-lang" title="เปลี่ยนภาษา / Language" onclick="{ui_js}.lang(this)">{globe}<span>EN</span></button>'
         f'<button class="ppm-ctrl-b ppm-mode" title="โหมดมืด / สว่าง" onclick="{ui_js}.mode(this)">{moon}<span>Dark</span></button>'
-        f'<img src="x:" alt="" style="display:none" onerror="{ui_js}.restore(this)"></div>'))
+        f'<img src="x:" alt="" style="display:none" onerror="{ui_js}.restore(this)">'
+        f'<img src="x:" alt="" style="display:none" onerror="{_e(_RIPPLE_JS)}"></div>'))
     ctrl.add_class("ppm-ctrl-box")
     rail = W.VBox(logo_w + list(navs.values()) + [ctrl])
     rail.add_class("ppm-rail")
