@@ -2087,10 +2087,13 @@ R7_CSS = """<style>
 .ppm-shell .ap-f{overflow:visible !important;height:auto !important;min-width:0}
 .ppm-shell .ap-f .widget-text,.ppm-shell .ap-f .widget-dropdown{width:100% !important;margin:0 !important;height:auto !important;overflow:visible !important}
 .ppm-shell .ap-f input,.ppm-shell .ap-f select{height:36px !important;border-radius:10px !important}
-.ppm-shell .ap-category-panel{gap:10px}
+.ppm-shell .ap-category-panel{gap:6px;padding:8px 9px;margin-top:4px;
+ border:1px solid var(--pearl-line);border-radius:10px;background:var(--pearl-card);max-width:100%}
+.ap-offer-stuck{max-height:230px;overflow:auto}
+.ap-offer-stuck table{width:100%}
 .ap-cat-selected{color:var(--pearl-ink);margin:4px 0;overflow-wrap:anywhere}
 .ap-cat-selected small,.ap-cat-option small{color:var(--pearl-muted)}
-.ap-cat-list{max-height:min(42vh,320px);overflow:auto;padding:2px 5px 2px 2px}
+.ap-cat-list{max-height:min(28vh,190px);overflow:auto;padding:2px 5px 2px 2px}
 .ap-cat-list h3{font-size:15px;margin:4px 0 8px;color:var(--pearl-ink)}
 .ap-cat-option{box-sizing:border-box;display:flex;justify-content:space-between;gap:12px;text-align:left;
  width:100%;padding:8px 12px;margin:0 0 6px;border:1px solid var(--pearl-line);border-radius:9px;
@@ -2202,11 +2205,23 @@ R7_CSS = """<style>
  display:flex !important;align-items:center;padding:0 12px !important;border-radius:10px !important;border:1px solid #C7B7A0 !important;
  background:var(--pearl-card) !important;color:var(--pearl-ink) !important;font-weight:500 !important;box-shadow:none !important}
 .ppm-shell button.ap-cat-btn{box-sizing:border-box !important;margin:0 !important}
+/* ผลประเมินก่อนรับสินค้า: สีตามระดับ (เขียว รับได้ · เหลือง ลดล็อต · ส้ม แทนรุ่นเก่า · แดง ยังไม่ควรรับ) */
+.ppm-shell .ap-verdict{border-left:5px solid #9CA3AF !important;margin-top:10px}
+.ppm-shell .ap-verdict h3{display:flex;align-items:center;gap:8px;margin:0 0 8px !important}
+.ppm-shell .ap-verdict .ap-dot{width:12px;height:12px;border-radius:50%;background:#9CA3AF;flex:none}
+.ppm-shell .ap-v-green{border-left-color:#16A34A !important}.ppm-shell .ap-v-green .ap-dot{background:#16A34A}
+.ppm-shell .ap-v-yellow{border-left-color:#EAB308 !important}.ppm-shell .ap-v-yellow .ap-dot{background:#EAB308}
+.ppm-shell .ap-v-orange{border-left-color:#F97316 !important}.ppm-shell .ap-v-orange .ap-dot{background:#F97316}
+.ppm-shell .ap-v-red{border-left-color:#EF4444 !important}.ppm-shell .ap-v-red .ap-dot{background:#EF4444}
+.ap-health{font-size:13px;margin:4px 0 8px}
+.ap-hrow{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:7px 0;border-top:1px solid var(--pearl-line)}
+.ap-hrow span{color:var(--pearl-muted)}.ap-hrow small{grid-column:1/-1;color:var(--pearl-muted);font-size:11.5px}
+.ap-why{font-weight:600;color:var(--pearl-ink)}
 /* ป๊อปอัปเลือกหมวด: ช่องค้นหาใหญ่มีแว่นขยาย · ไม่มีแถบเลื่อนแนวนอน · ปุ่มกลับเล็กชิดขวา */
 .ppm-shell .ap-category-panel{overflow-x:hidden !important}
 .ppm-shell .ap-category-panel .widget-text input{height:42px !important;border-radius:12px !important;padding-left:38px !important;font-size:14.5px !important;
  background:var(--pearl-card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23777' stroke-width='1.6'%3E%3Ccircle cx='7' cy='7' r='4.6'/%3E%3Cpath d='M10.5 10.5l3.3 3.3' stroke-linecap='round'/%3E%3C/svg%3E") 13px center/16px no-repeat !important}
-.ppm-shell .ap-category-panel > .jupyter-button:last-child,.ppm-shell .ap-category-panel > button:last-child{width:auto !important;align-self:flex-end;min-width:140px;margin-top:10px !important}
+.ppm-shell .ap-category-panel > .jupyter-button:last-child,.ppm-shell .ap-category-panel > button:last-child{width:auto !important;align-self:flex-end;min-width:0;margin-top:3px !important}
 .ppm-shell .ap-category-panel .widget-text{width:100% !important;margin:6px 0 !important}
 .ppm-shell .ap-f .widget-vbox{overflow:visible !important;min-width:0}
 .ppm-shell .ap-cat-btn::after{content:'';width:10px;height:10px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;
@@ -2885,21 +2900,17 @@ def app(db=None):
     ap_cat_search.layout.width = "100%"
     cat_browse = W.Button(description="ดูหมวดทั้งหมด")
     cat_back = W.Button(description="กลับไปหมวดใหญ่")
-    cat_close = W.Button(description="กลับไปฟอร์ม")
+    cat_close = W.Button(description="ปิดตัวเลือก")
     for control in (cat_browse, cat_back, cat_close):
         control.add_class("ppm-pill")
     cat_results = W.HTML()
     cat_state = {"browse": False, "group": None, "choices": set()}
     cat_toolbar = W.HBox([cat_browse, cat_back])
     cat_toolbar.add_class("ppm-tools")
-    cat_inner = W.VBox([
-        W.HTML('<div class="ap-top"><div><h2>เลือกหมวดสินค้า</h2><p>ค้นหา แล้วเลือกหมวดใหญ่ก่อนเลือกหมวดย่อย</p></div></div>'),
-        ap_cat_search, cat_toolbar, cat_results, cat_close,
-    ])
-    cat_inner.add_class("ppm-modal-inner")
-    cat_inner.add_class("ap-inner")
+    cat_inner = W.VBox([ap_cat_search, cat_toolbar, cat_results, cat_close])
     cat_inner.add_class("ap-category-panel")
     cat_inner.layout.display = "none"
+    ap_cat_picker.children += (cat_inner,)
 
     def filter_categories(_=None):
         query = ap_cat_search.value.strip().casefold()
@@ -2959,11 +2970,12 @@ def app(db=None):
 
     def close_category_picker(_=None):
         cat_inner.layout.display = "none"
-        ap_inner.layout.display = ""
 
     def open_category_picker(_):
+        if cat_inner.layout.display != "none":
+            close_category_picker()
+            return
         reset_category_search()
-        ap_inner.layout.display = "none"
         cat_inner.layout.display = "flex"
 
     def render_category_selection(_=None):
@@ -3082,31 +3094,63 @@ def app(db=None):
             return
 
         n = len(result["peers"])
+        context = result["portfolio"]
         verdict = _e(result["verdict"])
         months = ap_offer_window.value
-        summary = ""
-        details = f'พบรุ่นเทียบ {n:,} รุ่น'
-        if result["trial_qty"] is not None:
-            estimate = f'ล็อตทดลองตามยอดเทียบไม่เกิน <b>{result["trial_qty"]:,} ชิ้น</b> ใน {months} เดือน'
-            if result["months_at_low"] is not None:
-                estimate += f' · ถ้ารับตามที่เสนออาจใช้ราว {result["months_at_low"]:,.1f} เดือนที่อัตราเทียบแบบเผื่อความเสี่ยง'
-            summary = f'<p>เสนอ {ap_offer_qty.value:,} ชิ้น · {estimate}</p>'
-            details += (f' · รุ่นเทียบขายค่ากลาง {result["median"]:,.1f} ชิ้น/เดือน'
-                        f' · ใช้ {result["low"]:,.1f} ชิ้น/เดือนเผื่อความเสี่ยง')
-        else:
-            summary += f'<p>ต้องมีรุ่นเทียบอย่างน้อย {intake_assessment.MIN_PEERS} รุ่นจึงจะเสนอจำนวนทดลองได้</p>'
+        level = result.get("level", "none")
+        # ด่าน 1 · สุขภาพหมวด (PPM): รุ่นที่ขายอยู่แน่นแค่ไหน + ของเก่าที่ต้องระบายก่อน
+        cover = (f'{context["cover"]:,.1f} เดือน' if context["cover"] is not None else "ยังประเมินไม่ได้")
+        backlog = (f'{context["backlog_months"]:,.1f} เดือนของยอดหมวด' if context["backlog_months"] is not None else "-")
+        summary = (f'<div class="ap-health"><b>{_e(context["group"])}</b> · ขายได้รวม {context["rate"]:,.1f} ชิ้น/เดือน '
+                   f'({context["n_selling"]:,} รุ่นที่ขายอยู่)'
+                   f'<div class="ap-hrow"><span>รุ่นที่ขายอยู่ มีของ+รอเข้า</span><b>{context["live_supply"]:,} ชิ้น · พอขาย {cover}</b>'
+                   f'<small>เป้าไม่เกิน {context["healthy_max"]:,.1f} เดือน</small></div>'
+                   f'<div class="ap-hrow"><span>ของเก่าที่ต้องระบาย (เลิกขาย/Clearance/ของค้าง)</span>'
+                   f'<b>{context["backlog_units"]:,} ชิ้น · {backlog}</b><small>เกิน 3 เดือน = ระบายก่อน · เกิน 6 = หมวดแน่น</small></div></div>')
+        if context["risk"]:
+            summary += f'<p class="ap-why">เหตุผล: {_e(context["risk"])}</p>'
+        if context["unmeasured"]:
+            summary += f'<p class="muted small">มี {context["unmeasured"]:,} รุ่นที่มีของแต่ยังไม่มีผลประเมิน PPM (ยังไม่นับในยอดหมวด)</p>'
+        # ด่าน 2 · ขนาดล็อต
+        if result["trial_qty"] and level in ("green", "yellow", "orange"):
+            if result["gross_margin"] is None or result["gross_margin"] > 0:
+                summary += (f'<p>ผู้ขายเสนอ {ap_offer_qty.value:,} ชิ้น · <b>แนะนำรับไม่เกิน {result["trial_qty"]:,} ชิ้น</b>'
+                            f' (ขายหมดได้ใน {months} เดือนตามรุ่นที่คล้ายกัน)'
+                            + (' · รับเฉพาะเมื่อเลิกสั่งรุ่นเก่าในหมวดนี้แทน' if level == "orange" else "") + '</p>')
         if result["investment"] is not None:
             summary += (f'<p>ทุนตามจำนวนเสนอ ฿{result["investment"]:,.0f} · '
                         f'ส่วนต่างขั้นต้นตามราคาที่กรอก {result["gross_margin"]:.1%}</p>')
-        method = ('เทียบหมวดย่อยเดียวกัน ราคาป้ายต่างไม่เกิน 30% และตรงคำค้นถ้าระบุ '
-                  'ใช้ยอดขายไม่รวมงาน Project เฉพาะเดือนที่มีสต็อกต้นเดือนอย่างน้อย 3 เดือนต่อรุ่น '
-                  'เทียบแบบเผื่อความเสี่ยงจากระดับยอดขายช่วง 25% ล่างของรุ่นที่ผ่านเกณฑ์')
-        if result["as_of"] is not None:
-            method += f' · ข้อมูล {no_to_ym(result["start"])} ถึง {no_to_ym(result["as_of"])}'
+
+        stuck = context["stuck"]
+        if stuck:
+            body = _table(
+                stuck,
+                [("product_id", "รหัส"), ("product_name", "สินค้า"), ("stock", "ในคลัง", _n),
+                 ("cover_month", "พอขาย (เดือน)", lambda v: "ไม่มีอัตราขาย" if v is None else _n(v, 1))],
+                right=("stock", "cover_month"),
+            )
+            label = f'ดูสินค้าค้างในหมวดนี้ {len(stuck):,} รุ่น · {context["stuck_units"]:,} ชิ้น'
+            summary += _more(f'<div class="ap-offer-stuck">{body}</div>', label)
+        else:
+            summary += '<p class="muted">ยังไม่พบสินค้าค้างตามเกณฑ์ในผลคำนวณรอบล่าสุด</p>'
+        details = f'พบรุ่นเทียบ {n:,} รุ่น'
+        if n < intake_assessment.MIN_PEERS:
+            details += f' · ต้องมีอย่างน้อย {intake_assessment.MIN_PEERS} รุ่นจึงจะประเมินจำนวนได้'
+        if result["peer_limit"] is not None:
+            details += f' · รุ่นเทียบรองรับ {result["peer_limit"]:,} ชิ้นใน {months} เดือน'
+        if context["headroom"] is not None:
+            details += f' · กลุ่มมีพื้นที่ตามเป้าเหลือ {context["headroom"]:,} ชิ้น'
+        method = ('ด่าน 1 สุขภาพหมวด (หมวดรองเดียวกัน): แดง = รุ่นที่ขายอยู่มีของพอขายเกิน 12 เดือน หรือของเก่าที่ต้องระบายเกิน 6 เดือนของยอดหมวด · '
+                  'ส้ม = ของรุ่นที่ขายอยู่เกินเป้า (เวลาสั่งผลิต + ของเผื่อ + 3 เดือน เท่ากับระดับที่สูตรสั่งเพิ่มใช้) หรือของเก่าเกิน 3 เดือน → รับได้เฉพาะแทนรุ่นเก่า · '
+                  'ด่าน 2 ขนาดล็อต: ใช้ยอดขายระดับ 25% ล่างของรุ่นเทียบ (หมวดย่อยเดียวกัน ราคาต่างไม่เกิน 30% ไม่รวม Project) '
+                  'คูณช่วงที่ตั้งใจขาย และไม่ให้เกินที่ว่างที่เหลือของหมวด · ยอดขายทุกตัวมาจากผลคำนวณ PPM ชุดเดียวกับทั้งแอป')
+        if context["month"] is not None:
+            method += f' · ผลวิเคราะห์ PPM ถึง {no_to_ym(context["month"])}'
         ap_offer_result.value = (
-            f'<div class="ppm"><div class="ppm-card" role="status"><h3>{verdict}</h3>{summary}'
+            f'<div class="ppm"><div class="ppm-card ap-verdict ap-v-{_e(level)}" role="status"><h3><i class="ap-dot"></i>{verdict}</h3>{summary}'
             + _more(f'<p>{_e(details)}</p><p>{_e(method)}</p>'
-                    '<p>ยอดจริงของรุ่นใหม่อาจต่างจากรุ่นเทียบ</p>', "ดูที่มาของคำแนะนำ") + '</div></div>'
+                    '<p>ยอดจริงของรุ่นใหม่ขึ้นกับการขายจริงและอาจต่างจากรุ่นเทียบ</p>',
+                    "ดูวิธีคิด") + '</div></div>'
         )
 
     ap_offer_run.on_click(ap_assess)
@@ -3114,7 +3158,7 @@ def app(db=None):
         field.observe(lambda _: setattr(ap_offer_result, "value", ""), names="value")
     ap_inner.add_class("ppm-modal-inner")
     ap_inner.add_class("ap-inner")
-    add_modal = W.Box([ap_inner, cat_inner])
+    add_modal = W.Box([ap_inner])
     add_modal.add_class("ppm-modal")
     add_modal.add_class("ap-modal")
     add_modal.layout.display = "none"
