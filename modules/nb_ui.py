@@ -119,6 +119,7 @@ DECISIONS = [("ดัน", "🚀", "ok", "ขายดีเทียบกล�
              ("เลิกขายแล้ว", "💤", "mute", "ไม่เคลื่อนไหว หรือสถานะเลิกขาย")]
 
 TABLE_INFO = {
+    "overview_action_plan": ("ข้อมูลที่ทีมบันทึก", "ความคิดเห็นและสถานะของแผนงานหน้าภาพรวม"),
     "category": ("ข้อมูลหลัก", "หมวดสินค้า (MCH / MCH1 / MCH2)"),
     "blf_class": ("ข้อมูลหลัก", "Class สินค้า (A/B/C/D/N/X) และจำนวนเดือนของเผื่อ"),
     "calendar": ("ข้อมูลหลัก", "ปฏิทินรายเดือน ใช้เชื่อมทุกตารางที่มีเดือน"),
@@ -625,9 +626,66 @@ SCOPE_SQL = "(p.status = 'ACTIVE' OR h.stock_qty > 0 OR COALESCE(sn.display_qty,
 SCOPE_NOTE = "นับเฉพาะตัวที่ยังขายอยู่ (ACTIVE) หรือยังมีของในคลัง / ตัวโชว์ / Repeat รอเข้า"
 DEC_COLOR = {"ดัน": "#16A34A", "จับตา": "#F59E0B", "หยุด": "#EF4444", "เคลียร์": "#0EA5E9"}
 DEC_TEXT = {"ดัน": "#15803D", "จับตา": "#D97706", "หยุด": "#DC2626", "เคลียร์": "#0284C7"}
-DEC_BG = {"ดัน": "#C9EDD3", "จับตา": "#FCE19C", "หยุด": "#F8C9C6", "เคลียร์": "#C6E5F7"}     # สีพื้นการ์ด (โทนสติกเกอร์ อ่อนแต่ชัด)
 # ชื่อที่แสดงบนจอ (ค่าในฐานข้อมูลยังเป็น ดัน/จับตา/หยุด/เคลียร์) · ชื่อ = สถานการณ์ · บรรทัด → ใต้การ์ด = สิ่งที่ต้องทำ
 DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ยอดตก", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง", "เลิกขายแล้ว": "เลิกขายแล้ว"}
+
+
+# รหัสงานใช้เก็บความเห็นและสถานะ จึงต้องคงเดิมแม้แก้ข้อความที่แสดง
+OVERVIEW_PLANS = {
+    "ดัน": ("good", "กลุ่มนี้มีผลงานดี ให้รักษายอดและติดตามเฉพาะรุ่นที่เสี่ยงขาด",
+           (("replenish", "เติมเฉพาะรุ่นที่สต็อกไม่พอขาย"),
+            ("inbound", "เช็กของรอเข้าและวันส่งก่อนเปิดคำสั่งซื้อ"),
+            ("monitor", "ติดตามยอดขายและสต็อกหลังเติม"))),
+    "จับตา": ("watch", "ยอดขายเริ่มตก ให้ตรวจสาเหตุก่อนตัดสินใจสั่งหรือปรับราคา",
+             (("diagnose", "เช็กยอดย้อนหลัง สต็อก และการจัดแสดง"),
+              ("compare", "เทียบราคาและโปรกับรุ่นใกล้เคียง"),
+              ("review", "ทบทวนผลก่อนตัดสินใจสั่งเพิ่ม"))),
+    "หยุด": ("low", "กลุ่มนี้ขายน้อย ควรหยุดเพิ่มภาระสต็อกและประเมินรุ่นทดแทน",
+             (("pause", "งดสั่งเพิ่มสำหรับรุ่นกลุ่มนี้"),
+              ("commitments", "ตรวจยอดคงเหลือและรายการสั่งที่ยังเปิด"),
+              ("replace", "พิจารณาเลิกขายหรือแทนด้วยรุ่นที่ขายได้ดีกว่า"))),
+    "เคลียร์": ("clear", "กลุ่มนี้มีของค้าง ให้จัดลำดับระบายตามมูลค่าของที่ค้าง",
+               (("rank", "เริ่มจากรุ่นที่มีเงินจมสูงสุด"),
+                ("clearance", "เลือกวิธีระบายตามประวัติราคา เช่น ลดราคา จัดชุด หรือย้ายตัวโชว์"),
+                ("review", "วัดยอดระบายและสต็อกที่เหลือหลังทำ"))),
+}
+
+def _plan_insight(db, m, d):
+    """บทวิเคราะห์ของกลุ่ม (ฝั่ง Insight ในป๊อปอัปแผนงาน) · คิดจาก product_health เดือนล่าสุด"""
+    base = ("FROM product_health h JOIN product p ON p.product_id = h.product_id "
+            "LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
+            "WHERE h.as_of_month_no = ? AND " + SCOPE_SQL)
+    rows = db.query("SELECT h.decision, COUNT(*) AS n, SUM(h.normal_baht) AS sales, SUM(h.stock_qty) AS stock, "
+                    "SUM(h.stock_qty * p.price) AS val, AVG(h.drop3_pct) AS drop3, AVG(h.cover_month) AS cover, "
+                    "SUM(CASE WHEN h.cover_month < h.should_have_month THEN 1 ELSE 0 END) AS low, "
+                    "SUM(CASE WHEN h.stock_qty > 0 THEN 1 ELSE 0 END) AS has_stock "
+                    + base + " AND h.decision IN ('ดัน','จับตา','หยุด','เคลียร์') GROUP BY h.decision", (m,))
+    by = {r["decision"]: r for r in rows}
+    g = by.get(d) or {}
+    f = lambda k: float(g.get(k) or 0)  # noqa: E731
+    all_sales = sum(float(r["sales"] or 0) for r in rows) or 1
+    all_val = sum(float(r["val"] or 0) for r in rows) or 1
+    money = lambda v: f"฿{v / 1e6:,.1f} ล้าน" if v >= 1e6 else f"฿{v:,.0f}"  # noqa: E731
+    share = f"ทำยอดขาย <b>{100 * f('sales') / all_sales:.0f}%</b> ของยอดขายต่อเดือนทั้งหมด ({money(f('sales'))}/เดือน)"
+    stock = (f"ของในคลัง <b>{_n(f('stock'))} ชิ้น</b> มูลค่า {money(f('val'))} "
+             f"= {100 * f('val') / all_val:.0f}% ของมูลค่าคลังทั้งหมด")
+    if d == "ดัน":
+        facts = [share, f"<b>{int(f('low')):,} รุ่น</b> ของในคลังต่ำกว่าระดับที่ควรมี เสี่ยงของขาด"]
+        top, top_lab = "h.normal_baht DESC", "ขายดีสุด"
+    elif d == "จับตา":
+        facts = [f"ยอด 3 เดือนล่าสุดต่ำกว่ายอดปกติเฉลี่ย <b>{f('drop3'):.0f}%</b>", share, stock]
+        top, top_lab = "h.drop3_pct DESC", "ยอดตกมากสุด"
+    elif d == "หยุด":
+        facts = [share, f"ยังมีของค้างใน <b>{int(f('has_stock')):,} รุ่น</b> รวม {_n(f('stock'))} ชิ้น ({money(f('val'))})"]
+        top, top_lab = "h.stock_qty * p.price DESC", "ของในคลังมากสุด"
+    else:
+        facts = [stock, f"ของพอขายเฉลี่ย <b>{f('cover'):.0f} เดือน</b>", share]
+        top, top_lab = "h.stock_qty * p.price DESC", "เงินจมมากสุด"
+    tops = db.query("SELECT p.product_name " + base + " AND h.decision = ? ORDER BY " + top + " LIMIT 3", (m, d))
+    top_html = "".join(f"<li>{_e(str(t['product_name'])[:42])}</li>" for t in tops)
+    return (f'<p class="ov-pi-n"><b>{int(f("n")):,} รุ่น</b></p><ul class="ov-pi">'
+            + "".join(f"<li>{x}</li>" for x in facts) + "</ul>"
+            + (f'<div class="muted small">{top_lab}</div><ol class="ov-pi-top">{top_html}</ol>' if top_html else ""))
 
 
 def _dl(d):
@@ -636,7 +694,7 @@ def _dl(d):
 
 
 def _donut_svg(items, center_n, center_label):
-    """วงแหวนกระจกพร้อมสัดส่วนเดิมและทางลัดไปยังสินค้าของแต่ละกลุ่ม"""
+    """วงแหวนกระจกพร้อมตัวเลขรวมและทางลัดไปยังแผนของแต่ละกลุ่ม"""
     from uuid import uuid4
 
     visible = [x for x in items if x["n"] > 0]
@@ -671,66 +729,23 @@ def _donut_svg(items, center_n, center_label):
         label = _e(f'{_dl(item["d"])} · {item["n"]:,} ตัว ({100 * item["n"] / total:.1f}%)')
         cap = "round" if rounded else "butt"
         layers = (f'fill="none" stroke-width="{width}" stroke-linecap="{cap}" pathLength="1"')
+        interactive = item["d"] in OVERVIEW_PLANS
+        controls = (f'role="button" tabindex="0" {_bus_attr("plan:" + item["d"])} onkeydown="{activate}"'
+                    if interactive else 'role="img"')
+        css_class = "ov-arc" if interactive else "ov-arc ov-arc-remainder"
         parts.append(
-            f'<g class="ov-arc" role="button" tabindex="0" aria-label="{label}" '
-            f'style="--arc-delay:{index * 90}ms" {_bus_attr("dec:" + item["d"])} onkeydown="{activate}">'
+            f'<g class="{css_class}" {controls} aria-label="{label}" style="--arc-delay:{index * 90}ms">'
             f'<title>{label}</title><{shape} {layers} class="ov-arc-color" stroke="{item["c"]}"/>'
             f'<{shape} {layers} class="ov-arc-sheen" stroke="url(#{sheen})" aria-hidden="true"/></g>'
         )
         angle += span
     parts.append(f'<g class="ov-dn-center"><text x="120" y="116" text-anchor="middle" class="ov-dn-num">{center_n:,}</text>'
                  f'<text x="120" y="139" text-anchor="middle" class="ov-dn-lab">{_e(center_label)}</text></g>')
-    return f'<svg class="ov-donut" viewBox="0 0 240 240" role="group" aria-label="สัดส่วนสินค้า 4 กลุ่ม">{"".join(parts)}</svg>'
-
-
-def _overview_pie_svg(items):
-    """สร้าง SVG Pie Chart สำหรับสัดส่วน 4 กลุ่มหลัก (ดัน / จับตา / หยุด / เคลียร์)"""
-    total = sum(x["n"] for x in items) or 1
-    cx, cy, r = 120.0, 120.0, 102.0
-    nz = [x for x in items if x["n"] > 0]
-    parts = []
-    if len(nz) == 1:
-        x = nz[0]
-        parts.append(
-            f'<circle class="ov-slice" cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="{x["c"]}" '
-            f'stroke="#FFFFFF" stroke-width="2.5" {_bus_attr("dec:" + x["d"])}>'
-            f'<title>{_e(x["d"])}: {x["n"]:,} ตัว (100.0%)</title></circle>'
-            f'<text x="{cx:.1f}" y="{cy:.1f}" text-anchor="middle" dominant-baseline="central" '
-            f'fill="#FFFFFF" font-size="15" font-weight="700" style="pointer-events:none">100%</text>'
-        )
-    else:
-        ang = -math.pi / 2.0
-        for x in items:
-            if x["n"] <= 0:
-                continue
-            frac = x["n"] / total
-            sweep = frac * 2.0 * math.pi
-            a1, a2 = ang, ang + sweep
-            x1, y1 = cx + r * math.cos(a1), cy + r * math.sin(a1)
-            x2, y2 = cx + r * math.cos(a2), cy + r * math.sin(a2)
-            large = 1 if sweep > math.pi else 0
-            d_path = f"M {cx:.2f} {cy:.2f} L {x1:.2f} {y1:.2f} A {r:.2f} {r:.2f} 0 {large} 1 {x2:.2f} {y2:.2f} Z"
-            pct_v = 100.0 * frac
-            parts.append(
-                f'<path class="ov-slice" d="{d_path}" fill="{x["c"]}" stroke="#FFFFFF" stroke-width="2.5" '
-                f'{_bus_attr("dec:" + x["d"])}>'
-                f'<title>{_e(x["d"])}: {x["n"]:,} ตัว ({pct_v:.1f}%)</title></path>'
-            )
-            if pct_v >= 5.5:
-                mid = (a1 + a2) / 2.0
-                lr = r * 0.64
-                lx, ly = cx + lr * math.cos(mid), cy + lr * math.sin(mid)
-                parts.append(
-                    f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="middle" dominant-baseline="central" '
-                    f'fill="#FFFFFF" font-size="13" font-weight="700" '
-                    f'style="pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.28)">{pct_v:.0f}%</text>'
-                )
-            ang = a2
-    return f'<svg class="ov-pie-svg" viewBox="0 0 240 240" role="img" aria-label="กราฟวงกลมสัดส่วนสินค้า 4 กลุ่ม">{"".join(parts)}</svg>'
+    return f'<svg class="ov-donut" viewBox="0 0 240 240" role="group" aria-label="สัดส่วนสินค้าที่ต้องดูแล">{"".join(parts)}</svg>'
 
 
 def overview_visual(db=None):
-    """ภาพรวมแบบอ่าน 3 วินาที: การ์ด/กราฟวงกลม 4 กลุ่ม · 10 งานที่เงินเยอะที่สุด · หมวดที่ของค้างมากที่สุด"""
+    """ภาพรวมกราฟสัดส่วนสินค้า หมวดของค้าง และคิวงาน"""
     db = db or _DB
     m = db.one("SELECT MAX(as_of_month_no) AS m FROM product_health")["m"]
     has_cost = bool(db.table_exists("product_cost") and
@@ -738,65 +753,37 @@ def overview_visual(db=None):
     rp = "COALESCE(cb.own_price, p.price)"
     val_expr = "COALESCE(NULLIF(pc.coi, 0), cb.own_price, p.price)" if has_cost else rp
     cost_join = " LEFT JOIN product_cost pc ON pc.product_id = h.product_id " if has_cost else " "
-    frm = ("FROM product_health h JOIN product p ON p.product_id = h.product_id "
-           "LEFT JOIN stock_now sn ON sn.product_id = h.product_id LEFT JOIN calc_price_now cb ON cb.product_id = h.product_id"
-           + cost_join + "WHERE h.as_of_month_no = ? AND " + SCOPE_SQL)
-    # ฐานจริง (มีต้นทุน COI): ใช้ต้นทุนเป็นหลัก (ไม่มีต้นทุนใช้ราคาขายจริงแทน) · ฐานเดโม: ใช้ราคาขายจริงเป็นตัวแทน (proxy)
-    agg = {r["decision"]: r for r in db.query(
-        "SELECT h.decision, COUNT(*) AS n, SUM(h.normal_baht) AS baht, "
-        "SUM(CASE WHEN h.stock_qty > 0 THEN h.stock_qty ELSE 0 END * " + val_expr + ") AS stk "
-        + frm + " GROUP BY h.decision", (m,))}
-    tot_n = sum(int(r["n"]) for r in agg.values())
-    tot_b = sum(float(r["baht"] or 0) for r in agg.values()) or 1
-    tot_s = sum(float(r["stk"] or 0) for r in agg.values()) or 1
-    g = lambda d, k: float((agg.get(d) or {}).get(k) or 0)  # noqa: E731
-    clear_met = (f"เงินจม (ต้นทุน) {100 * g('เคลียร์', 'stk') / tot_s:.0f}% ของคลังทั้งหมด" if has_cost
-                 else f"มูลค่าของค้าง {100 * g('เคลียร์', 'stk') / tot_s:.0f}% ของคลังทั้งหมด")
-    cards = [("ดัน", "🚀", f"ทำยอดขาย {100 * g('ดัน', 'baht') / tot_b:.0f}% ของยอดทั้งหมด", "ขายต่อ · เติมเฉพาะที่ของไม่พอ"),
-             ("จับตา", "👀", "ยอดเริ่มตกผิดปกติ", "หาสาเหตุก่อนตัดสินใจ"),
-             ("หยุด", "⛔", "ทำยอดขายไม่ถึง 1% ของยอดทั้งหมด" if g('หยุด', 'baht') / tot_b < .01 else f"ทำยอดขายแค่ {100 * g('หยุด', 'baht') / tot_b:.0f}% ของยอดทั้งหมด",
-              "ไม่สั่งเพิ่ม"),
-             ("เคลียร์", "🧹", clear_met, "ลดราคา · ระบายของ")]
-    html_c = "".join(
-        f'<div class="oc" style="--c:{DEC_COLOR[d]};--ct:{DEC_TEXT[d]};--bg:{DEC_BG[d]}" {_bus_attr("dec:" + d)} title="คลิกเพื่อดูรายชื่อสินค้า">'
-        f'<div class="oh"><span class="oi">{ic}</span><b>{_e(_dl(d))}</b></div><div class="on">{_n(g(d, "n"))} <small>ตัว</small></div>'
-        f'<div class="om">{_e(met)}</div><div class="oa">→ {_e(act)}</div></div>' for d, ic, met, act in cards)
-    ended = int(g("เลิกขายแล้ว", "n"))
-    pie_items = [{"d": d, "n": int(g(d, "n")), "c": DEC_COLOR[d], "ct": DEC_TEXT[d], "met": met, "act": act}
-                 for d, _, met, act in cards]
-    n4 = sum(x["n"] for x in pie_items)
-    share_total = n4 or 1
-    leg_html = "".join(
-        f'<div class="ov-leg-row" {_bus_attr("dec:" + x["d"])} title="คลิกเพื่อดูรายชื่อสินค้า">'
-        f'<span class="ov-dot" style="background:{x["c"]}"></span>'
-        f'<div class="ov-leg-main"><div class="ov-leg-top"><b>{_e(x["d"])}</b>'
-        f'<span class="ov-leg-num" style="color:{x["ct"]}">{x["n"]:,} ตัว <small>({100 * x["n"] / share_total:.1f}%)</small></span></div>'
-        f'<div class="ov-leg-sub">{_e(x["met"])} · <span style="color:{x["ct"]}">→ {_e(x["act"])}</span></div></div></div>'
-        for x in pie_items)
-    pie_note = (f"สัดส่วน 4 กลุ่มหลัก ({n4:,} ตัว)"
-                + (f" · ไม่รวมเลิกขายแล้ว {ended:,} ตัว" if ended else "")
-                + " · คลิกชิ้นกราฟหรือแถบเพื่อดูรายชื่อสินค้า")
+    agg = {r["decision"]: int(r["n"]) for r in db.query(
+        "SELECT h.decision, COUNT(*) AS n FROM product_health h "
+        "JOIN product p ON p.product_id = h.product_id LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
+        "WHERE h.as_of_month_no = ? AND " + SCOPE_SQL + " GROUP BY h.decision", (m,))}
+    tot_n = sum(agg.values())
+    ended = agg.get("เลิกขายแล้ว", 0)
+    next_steps = {"ดัน": "ขายต่อ · เติมเฉพาะที่ของไม่พอ", "จับตา": "หาสาเหตุก่อนตัดสินใจ",
+                  "หยุด": "ไม่สั่งเพิ่ม", "เคลียร์": "ลดราคา · ระบายของ"}
+    pie_items = [{"d": d, "n": agg.get(d, 0), "c": DEC_COLOR[d], "ct": DEC_TEXT[d], "act": act}
+                 for d, act in next_steps.items()]
+    # Boss: หัวข้อกับกลางวงต้องเท่ากัน = นับเฉพาะ 4 กลุ่ม · เลิกขายที่ยังมีของ แยกบอกใต้หัวข้อ
+    four_n = sum(x["n"] for x in pie_items)
+    other = tot_n - four_n - ended
+    share_total = four_n or 1
+    pie_note = f"สัดส่วนคิดจากสินค้า 4 กลุ่ม ({four_n:,} ตัว) · กดกลุ่มหรือชิ้นกราฟเพื่อดู Insight และแผนงาน"
+    side_note = " · ".join(t for t in (
+        f"ยังมีสินค้าเลิกขายที่มีของเหลือ {ended:,} ตัว" if ended else "",
+        f"กลุ่มอื่น {other:,} ตัว" if other > 0 else "") if t)
     # รายการ 4 กลุ่มในการ์ดกระจก: จุดสี · ชื่อ · สิ่งที่ต้องทำ · จำนวน · % · แถบสัดส่วน
     glass_rows = "".join(
-        f'<div class="ov-g-row" {_bus_attr("dec:" + x["d"])} title="คลิกเพื่อดูรายชื่อสินค้า">'
+        f'<button type="button" class="ov-g-row" {_bus_attr("plan:" + x["d"])}>'
         f'<span class="ov-dot" style="background:{x["c"]}"></span>'
-        f'<div class="ov-g-main"><div class="ov-g-top"><b>{_e(_dl(x["d"]))}</b>'
-        f'<span class="ov-g-num" style="color:{x["ct"]}">{x["n"]:,} <small>ตัว · {100 * x["n"] / share_total:.0f}%</small></span></div>'
-        f'<div class="ov-g-bar"><i style="width:{100 * x["n"] / share_total:.1f}%;background:{x["c"]}"></i></div>'
-        f'<div class="ov-g-sub">→ {_e(x["act"])}</div></div></div>'
+        f'<span class="ov-g-main"><span class="ov-g-top"><b>{_e(_dl(x["d"]))}</b>'
+        f'<span class="ov-g-num" style="color:{x["ct"]}">{x["n"]:,} <small>ตัว · {100 * x["n"] / share_total:.0f}%</small></span></span>'
+        f'<span class="ov-g-bar"><i style="width:{100 * x["n"] / share_total:.1f}%;background:{x["c"]}"></i></span>'
+        f'<span class="ov-g-sub">→ {_e(x["act"])}</span></span></button>'
         for x in pie_items)
-    seg_js = ("var w=this.closest('.ov-sec');if(!w)return;"
-              "var m=this.getAttribute('data-mode');"
-              "w.classList.toggle('is-pie',m==='pie');"
-              "w.querySelectorAll('.ov-seg-btn').forEach(function(b){b.classList.toggle('on',b===this)}.bind(this));")
-    seg_html = (f'<div class="ov-seg" role="group" aria-label="สลับมุมมองภาพรวม">'
-                f'<button type="button" class="ov-seg-btn on" data-mode="card" onclick="{seg_js}">การ์ด</button>'
-                f'<button type="button" class="ov-seg-btn" data-mode="pie" onclick="{seg_js}">กราฟ</button></div>')
-    head = (f'<div class="ovh"><div><h2>สินค้าที่ต้องดูแล {tot_n:,} ตัว</h2>'
-            + _more(f'{SCOPE_NOTE} · ข้อมูลถึง {_e(no_to_ym(m))}'
-                    + (f' · ในนี้มี {ended:,} ตัวที่เลิกขายแล้วแต่ยังมีของเหลือ' if ended else "")
-                    + ' · คลิกการ์ดหรือกราฟเพื่อดูรายชื่อ', "นับอย่างไร")
-            + f'</div>{seg_html}</div>')
+    head = (f'<div class="ovh"><div><h2>สินค้าที่ต้องดูแล {four_n:,} ตัว</h2>'
+            + (f'<div class="muted small ov-side-note">{_e(side_note)}</div>' if side_note else "")
+            + _more(f'{SCOPE_NOTE} · ข้อมูลถึง {_e(no_to_ym(m))}', "นับอย่างไร")
+            + '</div></div>')
     base = ("FROM product_action a JOIN product_health h ON h.product_id = a.product_id AND h.as_of_month_no = a.as_of_month_no "
             "JOIN product p ON p.product_id = a.product_id LEFT JOIN stock_now sn ON sn.product_id = a.product_id "
             "LEFT JOIN calc_price_now cb ON cb.product_id = a.product_id"
@@ -887,17 +874,10 @@ def overview_visual(db=None):
                      "LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
                      "LEFT JOIN product_cost pc ON pc.product_id = h.product_id "
                      "WHERE h.as_of_month_no = ? AND h.decision = 'เคลียร์' AND h.stock_qty > 0 AND " + SCOPE_SQL, (m,)) or {}).get("n") or 0 if has_cost else 0
-    vmax = max([float(r["v"] or 0) for r in cats] + [1])
-    bars = "".join(f'<div class="cb"><span>{_e(r["cat"])}</span><i><i style="width:{100 * float(r["v"] or 0) / vmax:.0f}%"></i></i>'
-                   f'<b>฿{float(r["v"] or 0) / 1e6:,.1f} ล้าน</b><span class="muted">{_n(r["n"])} ตัว · {_n(r["q"])} ชิ้น</span></div>'
-                   for r in cats)
     cat_note = ('ของค้าง = สินค้ากลุ่มเคลียร์ · เงินจม = ชิ้นในคลัง × ต้นทุน (COI)'
                 + (f' · ตัวที่ไม่มีต้นทุน {int(fb_cat):,} ตัว ใช้ราคาขายจริงแทน' if fb_cat else '')
                 if has_cost else
                 'ของค้าง = สินค้ากลุ่มเคลียร์ · มูลค่า = ชิ้นในคลัง × ราคาที่ขายได้จริง (เนื่องจากต้นทุนเป็นความลับบริษัท จึงใช้ราคาขายจริงเป็นตัวแทนในการจัดลำดับ)')
-    card_c = (f'<div class="ppm-card ov-cat-bottom"><h3>🧹 5 หมวดที่ของค้างมากที่สุด · เริ่มระบายจากหมวดบนสุด</h3>{bars}'
-              + _more(cat_note, "คิดมูลค่าอย่างไร") + '</div>')
-    # มุมมอง "กราฟ": การ์ดกระจก 2 ใบเคียงกัน — ซ้าย = วงแหวน 4 กลุ่ม · ขวา = ของค้างอยู่หมวดไหน
     cmax = max([float(r["v"] or 0) for r in cats] + [1])
     cat_rows = "".join(
         f'<div class="ov-c-row"><div class="ov-c-top"><span class="ov-c-rank">{i}</span><b>{_e(r["cat"])}</b>'
@@ -906,22 +886,22 @@ def overview_visual(db=None):
         f'<div class="ov-g-sub">{_n(r["n"])} ตัว · {_n(r["q"])} ชิ้น</div></div>'
         for i, r in enumerate(cats, 1)) or '<div class="muted">ไม่มีของค้าง</div>'
     pie_box = (f'<div class="ov-pie-card"><div class="ov-glass">'
-               f'<div class="ov-g-head"><b>สินค้า 4 กลุ่ม</b><span>คลิกกลุ่มเพื่อดูรายชื่อ</span></div>'
-               f'<div class="ov-g-body"><div class="ov-g-donut">{_donut_svg(pie_items, n4, "สินค้า")}</div>'
+               f'<div class="ov-g-head"><b>สินค้า 4 กลุ่ม</b><span>เลือกกลุ่มเพื่อเปิด Insight และแผนงาน</span></div>'
+               f'<div class="ov-g-body"><div class="ov-g-donut">{_donut_svg(pie_items, four_n, "สินค้าทั้งหมด")}</div>'
                f'<div class="ov-g-list">{glass_rows}</div></div>'
                f'<div class="ov-g-foot">{_e(pie_note)}</div></div>'
                f'<div class="ov-glass"><div class="ov-g-head"><b>ของค้างอยู่หมวดไหน</b>'
                f'<span>{"เงินจม (ต้นทุน)" if has_cost else "มูลค่าของค้าง"} · เริ่มระบายจากบนสุด</span></div>'
                f'{cat_rows}<div class="ov-g-foot">{_more(cat_note, "คิดมูลค่าอย่างไร")}</div></div></div>')
-    _show(f'<div class="ov-sec">{head}<div class="ocs">{html_c}</div>{pie_box}</div>')
+    _show(f'<div class="ov-sec is-pie">{head}{pie_box}</div>')
     display(tasks)
-    _show(card_c)
 
 
 def overview(db=None, top=5):
     """ภาพรวมของเดือนล่าสุด (เฉพาะสินค้าที่ต้องดูแล)"""
     overview_visual(db or _DB)
     _sql_box(["sql/14_health.sql"], "ดู SQL ที่ใช้ให้ดาว และจัดกลุ่ม ขายดี / ยอดตก / ขายน้อย / ของค้าง")
+    _sql_box(["sql/02_overview_plan.sql"], "ตารางบันทึกแผนงานหน้าภาพรวม")
     _sql_box(["sql/15_actions.sql"], "ดู SQL ที่ใช้สร้างงานของแต่ละทีม (ระบาย · สั่งเพิ่ม · ย้ายตัวโชว์)")
     from modules import health as _H
     _py_box([overview_visual, _H.run_analysis], "โค้ด Python หน้าภาพรวม (ดึงผล SQL มาแสดง · สั่งรัน SQL ทีละขั้น)")
@@ -1849,14 +1829,33 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .ov-dn-num{font-size:34px;font-weight:700;fill:var(--pearl-ink);font-family:Inter,'Noto Sans Thai',sans-serif}
 .ov-dn-lab{font-size:13px;fill:var(--pearl-muted);font-family:Inter,'Noto Sans Thai',sans-serif}
 .ov-g-list{flex:1;min-width:240px;display:flex;flex-direction:column;gap:6px}
-.ov-g-row{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:12px;cursor:pointer;transition:background .15s}
+.ov-g-row{font:inherit;color:inherit;text-align:left;width:100%;border:0;background:transparent;display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:12px;cursor:pointer;transition:background .15s}
+.ov-arc-remainder{cursor:default}
+.ov-plan.ppm-modal-inner{max-width:980px;padding:24px;box-sizing:border-box}
+.ov-plan-head{padding:0 0 14px;border-bottom:1px solid var(--pearl-line);margin-bottom:16px}
+.ov-plan-head h2{margin:0;color:var(--pearl-ink);border-left:4px solid var(--plan-color);padding-left:12px}
+.ov-plan-grid{display:grid;grid-template-columns:minmax(180px,2fr) minmax(0,3fr);gap:22px}
+.ov-plan-insight{padding:14px;border:1px solid var(--pearl-line);border-radius:10px}
+.ov-plan h3{margin:0 0 10px}
+.ov-pi-n{margin:0 0 6px;font-size:20px}
+.ov-pi,.ov-pi-top{margin:0 0 10px;padding-left:18px;line-height:1.55}
+.ov-pi li{margin-bottom:4px}
+.ov-pi-top{color:var(--pearl-muted);font-size:13px}
+.ov-pi-so{font-weight:600;margin:8px 0 12px}
+.ov-side-note{margin:2px 0 4px}
+.ov-plan-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(95px,1fr) auto;gap:10px;align-items:center;
+ padding:10px 0;border-top:1px solid var(--pearl-line)}
+.ov-plan-row .widget-text input{width:100%}
+.ov-plan-footer{margin-top:16px;gap:8px;align-items:center}
+@media (max-width:840px){.ov-plan-grid{grid-template-columns:1fr;gap:14px}}
+@media (max-width:560px){.ov-plan-row{grid-template-columns:minmax(0,1fr) auto}.ov-plan-task{grid-column:1/-1}}
 .ov-g-row:hover{background:rgba(255,255,255,.65)}
-.ov-g-main{flex:1;min-width:0}
+.ov-g-main{display:block;flex:1;min-width:0}
 .ov-g-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .ov-g-top b{font-size:14.5px;color:var(--pearl-ink)}
 .ov-g-num{font-size:16px;font-weight:700}
 .ov-g-num small{font-size:11.5px;font-weight:500;color:var(--pearl-muted)}
-.ov-g-bar{height:6px;border-radius:99px;background:rgba(0,0,0,.07);overflow:hidden;margin:5px 0 3px}
+.ov-g-bar{display:block;height:6px;border-radius:99px;background:rgba(0,0,0,.07);overflow:hidden;margin:5px 0 3px}
 .ov-g-bar i{display:block;height:100%;border-radius:99px}
 .ov-g-sub{font-size:12px;color:var(--pearl-muted)}
 .ov-c-row{padding:8px 4px;border-bottom:1px solid rgba(0,0,0,.06);position:relative}
@@ -3360,7 +3359,99 @@ def app(db=None):
                    '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" '
                    'stroke-linecap="round"><path d="M9 3.5v11M3.5 9h11"/></svg><span>เพิ่มสินค้า</span></button>')
 
+    plan_title = W.HTML()
+    plan_title.add_class("ov-plan-head")
+    plan_body = W.Box()
+    plan_body.add_class("ov-plan-grid")
+    plan_result = W.HTML()
+    plan_save = pill("บันทึกแผนงาน", "dark")
+    plan_close = pill("ปิด")
+    plan_footer = W.HBox([plan_save, plan_close, plan_result])
+    plan_footer.add_class("ov-plan-footer")
+    plan_dialog = W.VBox([plan_title, plan_body, plan_footer])
+    plan_dialog.add_class("ppm-modal-inner")
+    plan_dialog.add_class("ov-plan")
+    plan_modal = W.Box([plan_dialog])
+    plan_modal.add_class("ppm-modal")
+    plan_modal.layout.display = "none"
+    plan_fields = {}
+    plan_state = {"group": None, "original": {}}
+
+    def open_plan(decision):
+        group, insight, tasks = OVERVIEW_PLANS[decision]
+        plan_title.value = (f'<div role="heading" aria-level="2" style="--plan-color:{DEC_COLOR[decision]}">'
+                            f'<h2>{_e(_dl(decision))}</h2></div>')
+        plan_result.value = ""
+        plan_save.disabled = True
+        plan_modal.layout.display = "flex"
+        try:
+            stats = _DB.one("SELECT COUNT(*) AS n, SUM(h.normal_qty) AS monthly, SUM(h.stock_qty) AS stock "
+                            "FROM product_health h "
+                            "JOIN product p ON p.product_id = h.product_id "
+                            "LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
+                            "WHERE h.as_of_month_no = ? AND h.decision = ? AND " + SCOPE_SQL, (m, decision))
+            saved = (_DB.query("SELECT task_key, note, is_done FROM overview_action_plan WHERE group_key = ?", (group,))
+                     if _DB.table_exists("overview_action_plan") else [])
+        except Exception:
+            _DB.conn.rollback()
+            plan_body.children = ()
+            plan_result.value = '<span role="alert">โหลดแผนงานไม่ได้ กรุณาปิดแล้วเปิดใหม่</span>'
+            return
+        current = {r["task_key"]: (r["note"], bool(r["is_done"])) for r in saved}
+        plan_state.update(group=group, original=current)
+        plan_fields.clear()
+        rows = []
+        for key, title in tasks:
+            note, done = current.get(key, ("", False))
+            label = W.HTML(f'<b>{_e(title)}</b>')
+            label.add_class("ov-plan-task")
+            comment = W.Text(value=note, placeholder="ความคิดเห็น", tooltip=f"ความคิดเห็น · {title}",
+                             layout=W.Layout(width="100%"))
+            status = W.Checkbox(value=done, description="เสร็จ", indent=False, tooltip=f"เสร็จ · {title}",
+                                layout=W.Layout(width="auto"))
+            plan_fields[key] = (comment, status)
+            row = W.Box([label, comment, status])
+            row.add_class("ov-plan-row")
+            rows.append(row)
+        try:
+            ins_html = _plan_insight(_DB, m, decision)
+        except Exception:
+            _DB.conn.rollback()
+            ins_html = f'<p><b>{stats["n"]:,} รุ่น</b></p>'
+        summary = W.HTML(f'<h3>Insight</h3>{ins_html}<p class="ov-pi-so">→ {_e(insight)}</p>'
+                         f'<button type="button" class="fb-btn" {_bus_attr("dec:" + decision)}>ดูรายชื่อสินค้าในกลุ่มนี้ →</button>')
+        summary.add_class("ov-plan-insight")
+        plan_body.children = (summary, W.VBox([W.HTML("<h3>แผนงาน</h3>"), *rows]))
+        plan_save.disabled = False
+
+    def save_plan(_):
+        original = plan_state["original"]
+        fields = {key: (comment.value.strip(), status.value) for key, (comment, status) in plan_fields.items()}
+        edits = [(plan_state["group"], key, note, int(done)) for key, (note, done) in fields.items()
+                 if (note, done) != original.get(key, ("", False))]
+        if any(len(note) > 2000 for note, _done in fields.values()):
+            plan_result.value = '<span role="alert">ความคิดเห็นแต่ละงานใส่ได้ไม่เกิน 2,000 ตัวอักษร</span>'
+            return
+        try:
+            if edits:
+                if not _DB.table_exists("overview_action_plan"):
+                    _DB.run_file(path("sql", "02_overview_plan.sql"))
+                _DB.upsert("overview_action_plan", ["group_key", "task_key", "note", "is_done"],
+                           edits, ["group_key", "task_key"])
+                plan_state["original"] = fields
+        except Exception:
+            _DB.conn.rollback()
+            plan_result.value = '<span role="alert">บันทึกไม่สำเร็จ ลองอีกครั้ง</span>'
+            return
+        plan_result.value = '<span role="status">บันทึกแล้ว</span>'
+
+    plan_save.on_click(save_plan)
+    plan_close.on_click(lambda _: setattr(plan_modal.layout, "display", "none"))
+
     def do_undo():
+        if plan_modal.layout.display != "none":
+            plan_modal.layout.display = "none"
+            return
         if add_modal.layout.display != "none":
             if cat_inner.layout.display != "none":
                 close_category_picker()
@@ -3378,7 +3469,7 @@ def app(db=None):
         try:
             k = st["key"]
             cur["key"] = k
-            _mark(list(navs.values()), navs[k])
+            _mark(list(navs.values()), navs.get(k))
             for k_ in pages:
                 main.remove_class(f"pg-{k_}")
             main.add_class(f"pg-{k}")
@@ -3422,7 +3513,10 @@ def app(db=None):
             do_undo()
         elif msg.startswith("p:"):
             open_card(msg[2:])
+        elif msg.startswith("plan:") and msg[5:] in OVERVIEW_PLANS:
+            open_plan(msg[5:])
         elif msg.startswith("dec:"):
+            plan_modal.layout.display = "none"
             push_hist(snap_state())
             undo_ctx["busy"] = True
             busy["st"] = True
@@ -3707,7 +3801,7 @@ def app(db=None):
         if record and cur["key"] and cur["key"] != key:
             push_hist(snap_state())
         cur["key"] = key
-        _mark(list(navs.values()), navs[key])
+        _mark(list(navs.values()), navs.get(key))
         for k_ in pages:                      # ลายเส้นเฟอร์นิเจอร์พื้นหลังเปลี่ยนตามหน้า (CSS .pg-<หน้า>)
             main.remove_class(f"pg-{k_}")
         main.add_class(f"pg-{key}")
@@ -3720,6 +3814,8 @@ def app(db=None):
             render[key]()
 
     for key, label, *_ in NAV:
+        if key not in {"over", "data", "prod"}:
+            continue
         b = W.Button(description=label, tooltip=label)
         b.add_class("ppm-nav")
         b.add_class(f"ppm-nav-{key}")
@@ -3757,7 +3853,7 @@ def app(db=None):
     main.add_class("ppm-main")
     note = W.HTML(value=("ข้อมูลจริงของบริษัท · ห้ามแชร์" if REAL else "ข้อมูลปิดชื่อแล้ว"))  # ตัวเล็กมุมขวาล่าง
     note.add_class("ppm-note")
-    shell = W.HBox([rail, main, bus, modal, add_modal, note])
+    shell = W.HBox([rail, main, bus, modal, add_modal, note, plan_modal])
     shell.add_class("ppm-shell")
     _plain_widgets(shell, W)
     for pg in pages.values():          # หน้าที่ยังไม่ได้เปิด ยังไม่อยู่ใน shell ต้องไล่แยก
