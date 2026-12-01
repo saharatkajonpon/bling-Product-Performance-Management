@@ -3,7 +3,19 @@
 **สมาชิกกลุ่มเริ่มที่ [เริ่มตรงนี้](START_HERE.md)** เพื่อดูสรุปโครงการ ผลที่ตรวจแล้ว วิธีเปิดโปรแกรม และงานที่แต่ละคนต้องเตรียมก่อนพรีเซนต์
 
 
-## เริ่มใช้งานสำหรับทีม
+## เปิดแอปเพื่อพัฒนาร่วมกัน (เร็วสุด · ไม่ต้องลง MySQL)
+
+1. ลง [Anaconda](https://www.anaconda.com/download) (มี Python + Jupyter ครบ) และ [GitHub Desktop](https://desktop.github.com/)
+2. GitHub Desktop → Clone `saharatkajonpon/bling-ppm`
+3. เปิด **Anaconda Prompt** แล้วพิมพ์ `cd` ตามด้วยโฟลเดอร์ที่ clone มา จากนั้นพิมพ์ `jupyter notebook`
+4. เปิดไฟล์ **`Bling_app_DEV.ipynb`** แล้วกด **Shift + Enter** (ครั้งแรกสร้างฐานราว 1 นาที)
+5. แก้โค้ดใน `modules/` หรือ `sql/` → Kernel → Restart → รันเซลล์ใหม่ เพื่อดูผล
+6. เสร็จแล้วใน GitHub Desktop: เขียนสั้นๆ ว่าแก้อะไร → **Commit** → **Push** · ก่อนเริ่มงานทุกครั้งกด **Fetch / Pull** ก่อน
+
+โหมดนี้ใช้ฐาน SQLite ในเครื่อง (`work/dev.sqlite`) กับ **ข้อมูลจำลองสำหรับทดสอบโค้ด** ที่สร้างจาก `tests/make_test_data.py`
+ไม่มีข้อมูลจริงของบริษัท ตัวเลขบนจอจึงไม่ใช่ผลจริง · ก่อนส่งงานให้รัน `python tests/run_all_tests.py` ให้ผ่านทุกข้อ
+
+## เริ่มใช้งานสำหรับทีม (MySQL)
 
 1. Clone โครงการลงเครื่องผ่าน GitHub Desktop
 2. เปิด MySQL Server 8 และตรวจว่า Python ใช้งานได้

@@ -521,8 +521,10 @@ def start(real=False, operator=None):
     lock = ""   # คำเตือน "ห้ามแชร์" ย้ายไปเป็นตัวเล็กมุมขวาล่างของแอป
     # โลโก้ BLING ย้ายไปอยู่บนสุดของแถบซ้ายในแอปแล้ว ตรงนี้เหลือแถบสถานะบางๆ
     _show(f'<div class="ppm-top ppm-brand ppm-statusbar">'
-          f'<div class="ppm-status"><span>เชื่อม MySQL สำเร็จ</span><span>{_e(CFG.get("DB_NAME"))}</span>'
-          f'<span>ข้อมูลถึง {_e(ym)}</span><span>สินค้า {_n(n)} รายการ</span>{lock}</div></div>')
+          + (f'<div class="ppm-status"><span>เชื่อม MySQL สำเร็จ</span><span>{_e(CFG.get("DB_NAME"))}</span>'
+             if CFG.get("DB_ENGINE") != "sqlite" else
+             '<div class="ppm-status"><span>โหมดพัฒนา · SQLite</span><span>ข้อมูลจำลองสำหรับทดสอบ</span>')
+          + f'<span>ข้อมูลถึง {_e(ym)}</span><span>สินค้า {_n(n)} รายการ</span>{lock}</div></div>')
     from modules.textlog import log_session_open
     try:
         log_session_open(real=REAL, operator=operator)
