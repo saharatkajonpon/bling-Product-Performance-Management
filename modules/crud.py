@@ -31,10 +31,13 @@ INSERT INTO product (product_id, product_name, mch_code, status, price,
 VALUES (?, ?, ?, ?, ?, ?, ?, 'Normal', ?);
 
 INSERT INTO stock_now (product_id, stock_qty, display_qty, repeat_qty, reserved_qty)
-VALUES (?, ?, ?, ?, 0);"""
+VALUES (?, ?, ?, ?, 0);
+
+-- เมื่อมีจำนวนรอเข้า ให้สร้างประวัติ Repeat เริ่มต้นในธุรกรรมเดียวกัน
+INSERT INTO repeat_order (product_id, order_qty, first_eta) VALUES (?, ?, ?);"""
 
 
-def add_product(db, pid, name, mch, status, price, lead, blf, first_month_no, stock=0, display=0, repeat=0):
+def add_product(db, pid, name, mch, status, price, lead, blf, first_month_no, stock=0, display=0, repeat=0, repeat_eta=None):
     """เพิ่มสินค้า 1 ตัวพร้อมสต็อกเริ่มต้น · ตรวจข้อมูลก่อน ถ้าไม่ผ่านจะ raise ValueError พร้อมข้อความภาษาไทย"""
     pid, name = (pid or "").strip().upper(), (name or "").strip()
     if not pid:
@@ -57,16 +60,28 @@ def add_product(db, pid, name, mch, status, price, lead, blf, first_month_no, st
         raise ValueError("กรุณาเลือก BLF Class")
     if min(int(stock or 0), int(display or 0), int(repeat or 0)) < 0:
         raise ValueError("จำนวนสต็อก ตัวโชว์ และของรอเข้า ต้องไม่ติดลบ")
-    db.execute("INSERT INTO product (product_id, product_name, mch_code, status, price, lead_time_month, "
-               "blf_class, demand_status, first_in_month_no) VALUES (?,?,?,?,?,?,?,?,?)",
-               (pid, name, mch, status, float(price), float(lead), blf, "Normal", int(first_month_no)))
+    if repeat and not repeat_eta:
+        raise ValueError("ใส่วันที่คาดว่าจะเข้าของ Repeat")
+    cursor = db.conn.cursor()
     try:
-        db.execute("INSERT INTO stock_now (product_id, stock_qty, display_qty, repeat_qty, reserved_qty) "
-                   "VALUES (?, ?, ?, ?, 0)", (pid, int(stock or 0), int(display or 0), int(repeat or 0)))
+        cursor.execute(db._p("INSERT INTO product (product_id, product_name, mch_code, status, price, lead_time_month, "
+                             "blf_class, demand_status, first_in_month_no) VALUES (?,?,?,?,?,?,?,?,?)"),
+                       (pid, name, mch, status, float(price), float(lead), blf, "Normal", int(first_month_no)))
+        cursor.execute(db._p("INSERT INTO stock_now (product_id, stock_qty, display_qty, repeat_qty, reserved_qty) "
+                             "VALUES (?, ?, ?, ?, 0)"), (pid, int(stock or 0), int(display or 0), int(repeat or 0)))
+        if repeat:
+            cursor.execute(db._p("INSERT INTO repeat_order (product_id, order_qty, first_eta) VALUES (?,?,?)"),
+                           (pid, int(repeat), str(repeat_eta)))
+        db.conn.commit()
     except Exception:
-        db.execute("DELETE FROM product WHERE product_id = ?", (pid,))   # ไม่ให้เหลือสินค้าครึ่งเดียว
+        db.conn.rollback()
         raise
-    log("เพิ่มสินค้า", f"{pid} {name} {mch} {status} ราคา {price} สต็อก {stock} ตัวโชว์ {display}")
+    finally:
+        cursor.close()
+    try:
+        log("เพิ่มสินค้า", f"{pid} {name} {mch} {status} ราคา {price} สต็อก {stock} ตัวโชว์ {display}")
+    except OSError:
+        pass  # สินค้าและสต็อกบันทึกแล้ว ไฟล์บันทึกอาจเขียนไม่ได้
     return pid
 
 
@@ -222,6 +237,44 @@ def delete_sales_month(db):
         print("  ✅ ลบแล้ว (แถวเดิมเก็บไว้ใน backup/deleted_rows.txt)")
 
 
+DELETE_PRODUCT_SQL = """-- ลบสินค้า 1 ตัว (Delete): ลบข้อมูลลูกทุกตารางที่อ้างถึง product_id ด้วย Foreign Key ก่อน แล้วค่อยลบตัวสินค้า
+DELETE FROM team_feedback WHERE product_id = ?;   -- ความเห็นทีม
+DELETE FROM promo_price   WHERE product_id = ?;   -- ราคาโปร
+DELETE FROM product_cost  WHERE product_id = ?;   -- ต้นทุน
+DELETE FROM repeat_order  WHERE product_id = ?;   -- ของที่สั่งรอเข้า
+DELETE FROM sales_month   WHERE product_id = ?;   -- ... และตารางลูกอื่นทุกตาราง (สต็อก ตัวโชว์ ผลคำนวณ)
+DELETE FROM product       WHERE product_id = ?;"""
+
+
+def child_counts(db, pid):
+    """จำนวนแถวที่อ้างถึงสินค้านี้ในแต่ละตารางลูก (ตารางที่ยังไม่มีในฐานข้ามไป)"""
+    from modules.importer import PRODUCT_CHILD_TABLES
+    out = {}
+    for t in PRODUCT_CHILD_TABLES:
+        if db.table_exists(t):
+            n = db.one(f"SELECT COUNT(*) AS n FROM {t} WHERE product_id = ?", (pid,))["n"]
+            if n:
+                out[t] = int(n)
+    return out
+
+
+def remove_product(db, pid):
+    """ลบสินค้าพร้อมข้อมูลลูกทุกตาราง · สำรองทุกแถวไว้ใน backup/deleted_rows.txt ก่อนลบ · คืน dict จำนวนแถวที่ลบ"""
+    from modules.importer import PRODUCT_CHILD_TABLES
+    p = db.one("SELECT * FROM product WHERE product_id = ?", (pid,))
+    if not p:
+        raise ValueError(f"ไม่พบสินค้ารหัส {pid}")
+    counts = child_counts(db, pid)
+    for t in PRODUCT_CHILD_TABLES:
+        if t in counts:
+            backup_rows(t, db.query(f"SELECT * FROM {t} WHERE product_id = ?", (pid,)), f"ลบสินค้า {pid}")
+            db.execute(f"DELETE FROM {t} WHERE product_id = ?", (pid,))
+    backup_rows("product", [p], f"ลบสินค้า {pid}")
+    db.execute("DELETE FROM product WHERE product_id = ?", (pid,))
+    log("ลบสินค้า", f"{pid} {p['product_name']} + ข้อมูลลูก {sum(counts.values())} แถว")
+    return counts
+
+
 def delete_product(db):
     section("ลบสินค้า (ลบทุกข้อมูลของสินค้านี้)")
     pid = ask("รหัสสินค้า").upper()
@@ -229,21 +282,13 @@ def delete_product(db):
     if not p:
         print("  ❌ ไม่พบสินค้า")
         return
-    child = ["product_action", "product_health", "repeat_order", "display_branch", "stock_now",
-             "stock_month", "sales_branch_month", "sales_month"]
-    counts = {t: db.one(f"SELECT COUNT(*) AS n FROM {t} WHERE product_id = ?", (pid,))["n"] for t in child}
+    counts = child_counts(db, pid)
     print(f"  {pid} {p['product_name']} · มีข้อมูลที่เกี่ยวข้อง: "
-          + ", ".join(f"{t} {n} แถว" for t, n in counts.items() if n))
+          + ", ".join(f"{t} {n} แถว" for t, n in counts.items()))
     print("  (ตารางอื่นอ้างถึงสินค้าด้วย Foreign Key จึงต้องลบข้อมูลลูกก่อน)")
     if not confirm("ยืนยันลบทั้งหมด"):
         return
-    for t in child:
-        rows = db.query(f"SELECT * FROM {t} WHERE product_id = ?", (pid,))
-        backup_rows(t, rows, f"ลบสินค้า {pid}")
-        db.execute(f"DELETE FROM {t} WHERE product_id = ?", (pid,))
-    backup_rows("product", [p], f"ลบสินค้า {pid}")
-    db.execute("DELETE FROM product WHERE product_id = ?", (pid,))
-    log("ลบสินค้า", f"{pid} {p['product_name']} + ข้อมูลลูก {sum(counts.values())} แถว")
+    remove_product(db, pid)
     print("  ✅ ลบแล้ว")
 
 

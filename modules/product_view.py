@@ -638,10 +638,93 @@ def chart12(h):
 
 
 # ---------------- หน้าต่างทั้งหมด ----------------
-def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="", status_action=None, notice=""):
+def _status_editor(current_status, status_action):
+    status_editor = ""
+    if status_action:
+        from modules.crud import APP_STATUSES
+        options = "".join(f'<option value="{_e(s)}">{_e(s.upper())}</option>'
+                          for s in APP_STATUSES if s != current_status)
+        status_editor = (
+            '<details><summary>เปลี่ยนสถานะสินค้า</summary>'
+            f'<form {status_action(current_status)}>'
+            f'<label>สถานะใหม่ <select name="status" required>'
+            f'<option value="" selected disabled>เลือกสถานะ</option>{options}</select></label>'
+            '<p class="muted small">คำแนะนำและดาวจะอัปเดตเมื่อคำนวณรอบถัดไป</p>'
+            '<button class="peer-open" type="submit">ยืนยันเปลี่ยนสถานะ</button></form></details>'
+        )
+    return status_editor
+
+
+def _delete_editor(db, pid, delete_attr):
+    """ปุ่มลบสินค้า (Delete) มี 2 ขั้น: กางดูว่าจะลบข้อมูลอะไรบ้าง แล้วกดยืนยัน"""
+    if not delete_attr:
+        return ""
+    from modules.crud import child_counts
+    counts = child_counts(db, pid)
+    names = {"sales_month": "ยอดขายรายเดือน", "sales_branch_month": "ยอดขายรายสาขา", "stock_month": "สต็อกย้อนหลัง",
+             "stock_now": "สต็อกวันนี้", "display_branch": "ตัวโชว์", "repeat_order": "Repeat", "promo_price": "ราคาโปร",
+             "team_feedback": "ความเห็น", "product_cost": "ต้นทุน", "product_health": "ผลวิเคราะห์",
+             "product_action": "งานที่แนะนำ"}
+    shown = [f"{names[t]} {n:,} แถว" for t, n in counts.items() if t in names]
+    return ('<details class="pz-del"><summary>ลบสินค้านี้</summary>'
+            '<p class="small">จะลบสินค้าและข้อมูลที่เกี่ยวข้องทั้งหมด'
+            + (f": {_e(' · '.join(shown))}" if shown else " (ยังไม่มีข้อมูลอื่นผูกอยู่)")
+            + ' · ระบบสำรองทุกแถวไว้ในไฟล์ก่อนลบ</p>'
+            f'<button type="button" class="pz-del-ok" {delete_attr}>ยืนยันลบสินค้า</button></details>')
+
+
+def _detail_shell(chips, left, right, close_attr):
+    action_js = ("var p=this.closest('.pz'),k=this.dataset.editor,open=p.dataset.editor!==k;"
+                 "p.dataset.editor=open?k:'';"
+                 "p.querySelectorAll('.pz-tool').forEach(b=>b.setAttribute('aria-expanded',String(open&&b.dataset.editor===k)));"
+                 "if(open){var panel=p.closest('.ppm-modal-inner')?.querySelector('.pz-editor-'+k);"
+                 "if(panel){var input=panel.querySelector('.widget-text input, .widget-combobox input, .widget-toggle-buttons button');if(input){input.focus()}}}")
+    actions = (
+        f'<button type="button" class="pz-tool" data-editor="promo" aria-expanded="false" '
+        f'onclick="{action_js}" aria-label="ราคาโปรโมชัน">'
+        '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h6l8 8-6 6-8-8z"/><circle cx="6.5" cy="6.5" r=".7"/></svg>'
+        '<span>ราคาโปรโมชัน</span></button>'
+        f'<button type="button" class="pz-tool" data-editor="feedback" aria-expanded="false" '
+        f'onclick="{action_js}" aria-label="ความคิดเห็น">'
+        '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v10H9l-4 3v-3H3zM6 7.5h8M6 10.5h6"/></svg>'
+        '<span>ความคิดเห็น</span></button>'
+    )
+    return (f'<div class="pz"><div class="dtop"><div class="dchips">{chips}</div><div class="pz-tools">{actions}'
+            f'<button type="button" class="dclose" {close_attr} title="ปิดรายละเอียดสินค้า" aria-label="ปิดรายละเอียดสินค้า">'
+            '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="#D92D20" stroke-width="2.4" '
+            'stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div></div>'
+            f'<div class="dbody"><div class="dleft">{left}</div><div class="dright">{right}</div></div></div>')
+
+
+def _pending_details(db, pid, thumb, close_attr, status_action, notice, delete_attr=""):
+    item = db.one(
+        "SELECT p.product_name, p.status, p.price, c.mch2_name, c.mch1_name, c.mch_name, "
+        "COALESCE(sn.stock_qty,0) AS stock, COALESCE(sn.repeat_qty,0) AS inbound "
+        "FROM product p JOIN category c ON c.mch_code=p.mch_code "
+        "LEFT JOIN stock_now sn ON sn.product_id=p.product_id WHERE p.product_id=?", (pid,)
+    )
+    if item is None:
+        return _detail_shell("", "", f'<p>ไม่พบรหัสสินค้า {_e(pid)}</p>', close_attr)
+    category = " › ".join(dict.fromkeys([item["mch2_name"], item["mch1_name"], item["mch_name"]]))
+    left = (f'<div class="dimg">{thumb(pid, item["product_name"], 230)}</div>'
+            f'<div class="muted small">{_e(pid)}</div><div class="dname">{_e(item["product_name"])}</div>'
+            f'<div class="dprice">฿{_n(item["price"])}</div><p>{_e(category)}</p>'
+            f'<p>ในคลัง {_n(item["stock"])} ชิ้น · รอเข้า {_n(item["inbound"])} ชิ้น</p>'
+            + (f'<p role="status">{_e(notice)}</p>' if notice else "")
+            + _status_editor(item["status"], status_action) + _delete_editor(db, pid, delete_attr))
+    right = ('<div class="ppm-card"><h3>รอคำนวณ</h3><p>บันทึกสินค้าแล้ว ผลวิเคราะห์และดาวจะขึ้นเมื่อคำนวณรอบถัดไป</p></div>'
+             '<button type="button" class="pz-t" data-k="repeat" '
+             """onclick="this.classList.toggle('on');this.setAttribute('aria-expanded',this.classList.contains('on'));" """
+             'aria-expanded="false">ประวัติการสั่งซื้อ</button>')
+    chips = f'<span class="dchip">{_e(item["status"])}</span>'
+    return _detail_shell(chips, left, right, close_attr)
+
+
+def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="", status_action=None, notice="",
+                delete_attr=""):
     h = load(db, pid)
     if not h:
-        return f'<div class="pz"><div class="ppm-card">ไม่พบรหัสสินค้า {_e(pid)}</div></div>'
+        return _pending_details(db, pid, thumb, close_attr, status_action, notice, delete_attr)
     peers = peer_rankings(db, h)
     cards = [card_compare(h), card_yoy(h), card_real_sales(h), card_stuck(h), card_price(h), card_reorder(h), card_keep(h)]
     if h.get("margin_pct") is not None:
@@ -672,20 +755,7 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
                 "X": "X · ไม่มีคลาส (JYSK / สั่งผลิตตามออเดอร์)"}
     grade_display = CLASS_TH.get(grade, grade) + " (คำนวณจากยอดขาย)"
     sheet_note = "" if sheet_grade == grade else f"ชีตบริษัท: {sheet_grade}"
-    status_editor = ""
-    if status_action:
-        from modules.crud import APP_STATUSES
-        current_status = h["status"]
-        options = "".join(f'<option value="{_e(s)}">{_e(s.upper())}</option>'
-                          for s in APP_STATUSES if s != current_status)
-        status_editor = (
-            '<details><summary>เปลี่ยนสถานะสินค้า</summary>'
-            f'<form {status_action(current_status)}>'
-            f'<label>สถานะใหม่ <select name="status" required>'
-            f'<option value="" selected disabled>เลือกสถานะ</option>{options}</select></label>'
-            '<p class="muted small">คำแนะนำและดาวจะอัปเดตเมื่อคำนวณรอบถัดไป</p>'
-            '<button class="peer-open" type="submit">ยืนยันเปลี่ยนสถานะ</button></form></details>'
-        )
+    status_editor = _status_editor(h["status"], status_action)
     info = [("รหัส", h["product_id"] + (f" · SAP {sap}" if sap else "")), ("หมวด", f'{h["mch2_name"]} · {h["mch1_name"]}'),
             ("กลุ่มที่ใช้เทียบ", h["peer_name"]), ("สถานะ", h["status"]), ("Class", grade_display)] + (
                [("Class ในชีตบริษัท", sheet_grade)] if sheet_note else []) + [
@@ -697,7 +767,7 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
             f'<div class="muted small">ราคาป้าย รวม VAT</div><div class="dinfo"><h4>ข้อมูลสินค้า</h4>'
             + "".join(f'<div class="row"><span>{_e(k)}</span><b>{_e(v)}</b></div>' for k, v in info)
             + (f'<p role="status">{_e(notice)}</p>' if notice else "")
-            + status_editor
+            + status_editor + _delete_editor(db, pid, delete_attr)
             + f'</div><div class="dinfo"><h4>สต็อก ณ {_e(now.get("updated_at") or "-")}</h4>'
             f'<div class="row"><span>ในคลัง</span><b>{_n(h["stock_qty"])} ชิ้น</b></div>'
             f'<div class="row"><span>ตัวโชว์</span><b>{_n(now.get("display_qty"))} ชิ้น</b></div>'
@@ -724,26 +794,7 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
              f'<div class="dsum">{_e(sumline)}</div><div class="muted small">{_e(story)}</div></div></section>'
              f'<div class="dacts">{acts}</div><div class="pz-tabs">{tabbar}<span class="muted small" style="margin-left:auto">'
              f'ข้อมูลถึง {_mon(h["m"])}</span></div>{panes}')
-    action_js = ("var p=this.closest('.pz'),k=this.dataset.editor,open=p.dataset.editor!==k;"
-                 "p.dataset.editor=open?k:'';"
-                 "p.querySelectorAll('.pz-tool').forEach(b=>b.setAttribute('aria-expanded',String(open&&b.dataset.editor===k)));"
-                 "if(open){var panel=p.closest('.ppm-modal-inner')?.querySelector('.pz-editor-'+k);"
-                 "if(panel){var input=panel.querySelector('.widget-text input, .widget-combobox input, .widget-toggle-buttons button');if(input){input.focus()}}}")
-    actions = (
-        f'<button type="button" class="pz-tool" data-editor="promo" aria-expanded="false" '
-        f'onclick="{action_js}" aria-label="ราคาโปรโมชัน">'
-        '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h6l8 8-6 6-8-8z"/><circle cx="6.5" cy="6.5" r=".7"/></svg>'
-        '<span>ราคาโปรโมชัน</span></button>'
-        f'<button type="button" class="pz-tool" data-editor="feedback" aria-expanded="false" '
-        f'onclick="{action_js}" aria-label="ความคิดเห็น">'
-        '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v10H9l-4 3v-3H3zM6 7.5h8M6 10.5h6"/></svg>'
-        '<span>ความคิดเห็น</span></button>'
-    )
-    return (f'<div class="pz"><div class="dtop"><div class="dchips">{chips}</div><div class="pz-tools">{actions}'
-            f'<button type="button" class="dclose" {close_attr} title="ปิดรายละเอียดสินค้า" aria-label="ปิดรายละเอียดสินค้า">'
-            '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="#D92D20" stroke-width="2.4" '
-            'stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div></div>'
-            f'<div class="dbody"><div class="dleft">{left}</div><div class="dright">{right}</div></div></div>')
+    return _detail_shell(chips, left, right, close_attr)
 
 
 CSS = """

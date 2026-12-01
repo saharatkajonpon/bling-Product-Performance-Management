@@ -471,7 +471,7 @@ def _prod_cards(rows):
             f'<div class="pc-chips"><span>โชว์ <b>{disp:,}</b></span><span>Repeat {f"<b>{rep:,}</b>" if rep else "—"}</span></div></div>'
             f'<div class="pc-body"><div class="pc-name"><span class="pc-id">{_e(pid)}</span> {_e(name)}</div>'
             f'<div class="pc-cat">{_e(cat)}</div>'
-            f'<div class="pc-tags">{_pill(r["decision"])}{_stars(r["stars"])}</div>'
+            f'<div class="pc-tags">{_pill(r["decision"])}{_stars(r["stars"]) if r["stars"] is not None else ""}</div>'
             f'<div class="pc-money"><div>{price_h}</div><div class="r">{right}</div></div>'
             f'<div class="pc-foot"><span>{foot_r}</span><span class="pc-go">{_ARROW}</span></div></div></div>')
     return f'<div class="pc-grid">{"".join(out)}</div>'
@@ -2205,6 +2205,13 @@ R7_CSS = """<style>
  display:flex !important;align-items:center;padding:0 12px !important;border-radius:10px !important;border:1px solid #C7B7A0 !important;
  background:var(--pearl-card) !important;color:var(--pearl-ink) !important;font-weight:500 !important;box-shadow:none !important}
 .ppm-shell button.ap-cat-btn{box-sizing:border-box !important;margin:0 !important}
+/* ลบสินค้า (Delete) ในหน้าต่างสินค้า: กางดูก่อน แล้วกดยืนยัน */
+.pz-del{margin-top:10px;font-size:13px}
+.pz-del summary{cursor:pointer;color:#B42318;font-weight:600}
+.pz-del p{margin:6px 0 8px;color:var(--pearl-muted)}
+.pz-del-ok{border:1px solid #B42318;background:#FDECEC;color:#B42318;border-radius:999px;height:34px;padding:0 16px;font-family:inherit;
+ font-weight:700;cursor:pointer}
+.pz-del-ok:hover{background:#B42318;color:#fff}
 /* ผลประเมินก่อนรับสินค้า: สีตามระดับ (เขียว รับได้ · เหลือง ลดล็อต · ส้ม แทนรุ่นเก่า · แดง ยังไม่ควรรับ) */
 .ppm-shell .ap-verdict{border-left:5px solid #9CA3AF !important;margin-top:10px}
 .ppm-shell .ap-verdict h3{display:flex;align-items:center;gap:8px;margin:0 0 8px !important}
@@ -2532,7 +2539,7 @@ def app(db=None):
     b_clear.add_class("ppm-clear")               # มีไอคอนรีเฟรชด้านหน้า (CSS)
     f_view = W.ToggleButtons(options=[("การ์ด", "card"), ("ตาราง", "table")], value="card", style={"button_width": "auto"})
     f_view.add_class("ppm-view")
-    SORTABLE = {"product_id": "h.product_id", "product_name": "p.product_name", "stars": "h.stars",
+    SORTABLE = {"product_id": "p.product_id", "product_name": "p.product_name", "stars": "h.stars",
                 "normal_qty": "h.normal_qty", "stock_qty": "h.stock_qty", "cov": "h.cover_month",
                 "price": "p.price", "disp": "COALESCE(sn.display_qty, 0)", "decision": "h.decision"}
     sort = {"col": None, "desc": True}
@@ -2550,9 +2557,11 @@ def app(db=None):
     def refresh(*_):
         advanced = sum(bool(w.value) for w in (f_dec, f_cat, f_star, *chips.values()))
         b_filters.description = f"ตัวกรอง ({advanced})" if advanced else "ตัวกรอง"
-        where, args = ["h.as_of_month_no = ?"], [m]
-        if not chips["all"].value:
-            where.append(SCOPE_SQL)
+        where, args = ["1=1"], [m]
+        if not (chips["all"].value or q.value.strip()):
+            where.append("(h.product_id IS NULL OR p.status = 'ACTIVE' "
+                         "OR COALESCE(sn.stock_qty, h.stock_qty, 0) > 0 "
+                         "OR COALESCE(sn.display_qty, 0) > 0 OR COALESCE(sn.repeat_qty, h.repeat_qty, 0) > 0)")
         if f_dec.value:
             where.append("h.decision = ?")
             args.append(f_dec.value)
@@ -2563,7 +2572,7 @@ def app(db=None):
             where.append("h.stars >= ?")
             args.append(f_star.value)
         if chips["stock"].value:
-            where.append("h.stock_qty > 0")
+            where.append("COALESCE(sn.stock_qty, h.stock_qty, 0) > 0")
         if chips["disp"].value:
             where.append("COALESCE(sn.display_qty, 0) > 0")
         if chips["rep"].value:              # ใช้ยอดรอเข้าล่าสุดใน stock_now (อัปเดตทันทีเมื่อแก้ Repeat)
@@ -2575,7 +2584,7 @@ def app(db=None):
         if q.value.strip():
             where.append("(UPPER(p.product_id) LIKE ? OR UPPER(p.product_name) LIKE ?)")
             args += ["%" + q.value.strip().upper() + "%"] * 2
-        frm0 = ("FROM product_health h JOIN product p ON p.product_id = h.product_id "
+        frm0 = ("FROM product p LEFT JOIN product_health h ON h.product_id = p.product_id AND h.as_of_month_no = ? "
                 "JOIN category c ON c.mch_code = p.mch_code LEFT JOIN stock_now sn ON sn.product_id = h.product_id ")
         # ตัวเลขบนแท็บสถานะ: นับใหม่ตามตัวกรองอื่นที่เลือกอยู่ (ไม่รวมตัวกรองสถานะเอง)
         cnt = {r["status"]: int(r["n"]) for r in _DB.query(
@@ -2599,13 +2608,13 @@ def app(db=None):
         page["no"] = min(max(page["no"], 0), n_pages - 1)
         off = page["no"] * PAGE
         order = (f"{SORTABLE[sort['col']]} {'DESC' if sort['desc'] else 'ASC'}" if sort["col"] else SORTS[f_sort.value][1])
-        list_sql = ("SELECT h.product_id, p.product_name, p.status, p.price, h.decision, h.stars, h.normal_qty, "
-                    "h.stock_qty, h.cover_month, COALESCE(sn.display_qty, 0) AS disp, "
+        list_sql = ("SELECT p.product_id, p.product_name, p.status, p.price, COALESCE(h.decision, 'รอคำนวณ') AS decision, h.stars, h.normal_qty, "
+                    "COALESCE(sn.stock_qty, h.stock_qty, 0) AS stock_qty, h.cover_month, COALESCE(sn.display_qty, 0) AS disp, "
                     "COALESCE(sn.repeat_qty, 0) AS rep, c.mch1_name, c.mch_name, "
                     "(SELECT pc.coi FROM product_cost pc WHERE pc.product_id = h.product_id) AS coi, "
                     "(SELECT MIN(pp.promo_price) FROM promo_price pp WHERE pp.product_id = h.product_id "
                     " AND pp.start_date <= ? AND pp.end_date >= ?) AS promo " + frm
-                    + f" ORDER BY {order}, h.product_id LIMIT {PAGE} OFFSET {off}")
+                    + f" ORDER BY CASE WHEN h.product_id IS NULL THEN 0 ELSE 1 END, {order}, p.product_id LIMIT {PAGE} OFFSET {off}")
         rows = _DB.query(list_sql, tuple([today, today] + args))
         pretty = _re.sub(r"\s+(FROM|LEFT JOIN|JOIN|WHERE|AND|ORDER BY|LIMIT)\s", r"\n\1 ", list_sql)
         pretty = pretty.replace("\nAND pp.", " AND pp.").replace("\nFROM promo_price", " FROM promo_price") \
@@ -2641,7 +2650,7 @@ def app(db=None):
                             nm=f'<b>{_e(r["product_name"])}</b><div class="muted">{_e(r["product_id"])} · '
                                f'<span class="ppm-st">{_e(r["status"])}</span></div>', pr=price_cell(r)) for r in rows],
                       [("pic", "", str), ("product_name", "สินค้า", lambda v: v), ("decision", "คำแนะนำ", _pill),
-                       ("stars", "ดาว", _stars), ("price", "ราคา"), ("normal_qty", "ขาย/ด.", lambda v: _n(v, 1)),
+                       ("stars", "ดาว", lambda v: "—" if v is None else _stars(v)), ("price", "ราคา"), ("normal_qty", "ขาย/ด.", lambda v: _n(v, 1)),
                        ("stock_qty", "สต็อก", lambda v: _n(v)), ("disp", "ตัวโชว์", lambda v: _n(v)),
                        ("cov", "พอขาย (ด.)")],
                       right=("price", "normal_qty", "stock_qty", "disp", "cov"), click=True,
@@ -2890,7 +2899,6 @@ def app(db=None):
         row["mch_code"]: " › ".join(dict.fromkeys([row["mch2_name"], row["mch1_name"], row["mch_name"]]))
         for row in ap_cats
     }
-    cat_groups = list(dict.fromkeys(row["mch2_name"] for row in ap_cats))
     ap_cat = W.Text(value="")  # รหัสหมวดย่อยที่ยืนยันแล้ว ใช้ร่วมกับผลประเมิน
     ap_cat_display = W.HTML()
     ap_cat_open = W.Button(description="เลือกหมวด", tooltip="ค้นหาหมวดหรือเปิดดูหมวดทั้งหมด")
@@ -2904,7 +2912,7 @@ def app(db=None):
     for control in (cat_browse, cat_back, cat_close):
         control.add_class("ppm-pill")
     cat_results = W.HTML()
-    cat_state = {"browse": False, "group": None, "choices": set()}
+    cat_state = {"browse": False, "group": None, "sub": None, "choices": set(), "group_choices": [], "sub_choices": []}
     cat_toolbar = W.HBox([cat_browse, cat_back])
     cat_toolbar.add_class("ppm-tools")
     cat_inner = W.VBox([ap_cat_search, cat_toolbar, cat_results, cat_close])
@@ -2917,32 +2925,38 @@ def app(db=None):
         for alias in cat_aliases:
             query = query.replace(alias, f" {alias} ")
         words = query.split()
-        group = cat_state["group"]
+        group, sub = cat_state["group"], cat_state["sub"]
+        cat_back.description = "กลับไปหมวดย่อย" if sub is not None else "กลับไปหมวดหลัก"
         cat_back.layout.display = "" if group is not None else "none"
-        cat_browse.layout.display = "" if not words and not cat_state["browse"] else "none"
-        cat_state["choices"] = set()
-        if not words and not cat_state["browse"]:
+        cat_browse.layout.display = "" if not words and not cat_state["browse"] and group is None else "none"
+        cat_state.update(choices=set(), group_choices=[], sub_choices=[])
+        if not words and not cat_state["browse"] and group is None:
             cat_results.value = '<p class="muted" role="status">พิมพ์คำค้น หรือกดดูหมวดทั้งหมด</p>'
             return
-        matches = {}
+        matches = []
         for row in ap_cats:
-            code, main = row["mch_code"], row["mch2_name"]
+            code = row["mch_code"]
+            if group is not None and (row["mch2_name"] != group or (sub is not None and row["mch1_name"] != sub)):
+                continue
             haystack = f"{code} {cat_labels[code]}".casefold()
             if all(any(value in haystack for value in (word, *cat_aliases.get(word, ()))) for word in words):
-                matches.setdefault(main, []).append(row)
-        if group is None:
-            rows = [
-                (main, f'{len(matches[main]):,} หมวดย่อย', f"catgroup:{index}")
-                for index, main in enumerate(cat_groups) if main in matches
-            ]
-            label = "เลือกหมวดใหญ่"
+                matches.append(row)
+        if sub is not None:
+            rows = [(r["mch_name"], r["mch_code"], f'catpick:{r["mch_code"]}') for r in matches]
+            cat_state["choices"] = {r["mch_code"] for r in matches}
+            label = f"{group} › {sub} › เลือกหมวดละเอียด"
         else:
-            rows = [
-                (" › ".join(dict.fromkeys([r["mch1_name"], r["mch_name"]])), r["mch_code"], f'catpick:{r["mch_code"]}')
-                for r in matches.get(group, ())
-            ]
-            cat_state["choices"] = {r["mch_code"] for r in matches.get(group, ())}
-            label = f"{group} › เลือกหมวดย่อย"
+            main = group is None
+            key = "mch2_name" if main else "mch1_name"
+            counts = {}
+            for row in matches:
+                value = row[key]
+                counts[value] = counts.get(value, 0) + 1
+            names = sorted(counts, key=lambda name: (name.startswith(".Not Have"), name.casefold()))
+            cat_state["group_choices" if main else "sub_choices"] = names
+            prefix = "catgroup" if main else "catsub"
+            rows = [(name, f"{counts[name]:,} ตัวเลือก", f"{prefix}:{i}") for i, name in enumerate(names)]
+            label = "เลือกหมวดหลัก" if main else f"{group} › เลือกหมวดย่อย"
         if rows:
             items = "".join(f'<button type="button" class="ap-cat-option" {_bus_attr(action)}>'
                             f'<span>{_e(name)}</span><small>{_e(hint)}</small></button>'
@@ -2952,20 +2966,22 @@ def app(db=None):
             cat_results.value = '<p class="muted" role="status">ไม่พบหมวด ลองใช้ชื่อหมวดหลักหรือรหัสอื่น</p>'
 
     def reset_category_search(_=None):
-        cat_state.update(browse=False, group=None, choices=set())
+        cat_state.update(browse=False, group=None, sub=None, choices=set())
         ap_cat_search.value = ""
         filter_categories()
 
     def cat_search_changed(_):
-        cat_state.update(group=None, browse=False)
         filter_categories()
 
     def browse_categories(_):
-        cat_state.update(browse=True, group=None)
+        cat_state.update(browse=True, group=None, sub=None)
         filter_categories()
 
     def cat_go_back(_):
-        cat_state["group"] = None
+        if cat_state["sub"] is not None:
+            cat_state["sub"] = None
+        else:
+            cat_state["group"] = None
         filter_categories()
 
     def close_category_picker(_=None):
@@ -2996,6 +3012,10 @@ def app(db=None):
     ap_blf = W.Dropdown(options=[(f'{b["blf_class"]} (เผื่อ {float(b["buffer_month"]):g} เดือน)', b["blf_class"]) for b in ap_blfs],
                         value=("B" if any(b["blf_class"] == "B" for b in ap_blfs) else (ap_blfs[0]["blf_class"] if ap_blfs else None)))
     ap_stock, ap_disp, ap_rep = W.IntText(value=0), W.IntText(value=0), W.IntText(value=0)
+    ap_repeat_eta = W.DatePicker()
+    ap_eta_field = ap_field("วันที่คาดว่าจะเข้า (Repeat)", ap_repeat_eta)
+    ap_eta_field.layout.display = "none"
+    ap_rep.observe(lambda ch: setattr(ap_eta_field.layout, "display", "flex" if ch["new"] > 0 else "none"), names="value")
     ap_msg = W.HTML()
     ap_save = W.Button(description="บันทึกสินค้า")
     ap_save.add_class("ppm-pill")
@@ -3009,7 +3029,7 @@ def app(db=None):
                               ap_field("หมวดสินค้า", ap_cat_picker), ap_field("สถานะ", ap_status)])
     ap_grid_stock = W.GridBox([ap_field("ราคาป้าย (บาท รวม VAT)", ap_price), ap_field("เวลาสั่งผลิต", ap_lead, "เดือน"),
                                ap_field("Class", ap_blf, "ของเผื่อ"), ap_field("สต็อกในคลัง", ap_stock, "ชิ้น"),
-                               ap_field("ตัวโชว์ทุกสาขา", ap_disp, "ตัว"), ap_field("สั่งแล้วรอเข้า (Repeat)", ap_rep, "ชิ้น")])
+                               ap_field("ตัวโชว์ทุกสาขา", ap_disp, "ตัว"), ap_field("สั่งแล้วรอเข้า (Repeat)", ap_rep, "ชิ้น"), ap_eta_field])
     for g in (ap_grid_info, ap_grid_stock):
         g.add_class("ap-grid")
     ap_grid = W.VBox([W.HTML('<div class="ap-sec"><span>1</span>ข้อมูลสินค้า</div>'), ap_grid_info,
@@ -3051,6 +3071,7 @@ def app(db=None):
     ap_offer_qty = W.BoundedIntText(value=1, min=1, max=1000000)
     ap_offer_window = W.Dropdown(options=[("3 เดือน", 3), ("6 เดือน", 6)], value=3)
     ap_offer_keyword = W.Text(placeholder="เช่น หนัง หรือ Leather")
+    ap_offer_size = W.Text(placeholder="เช่น 200 × 90 × 76")
     ap_offer_cost, ap_offer_net = W.FloatText(value=0), W.FloatText(value=0)
     ap_offer_result = W.HTML()
     ap_offer_run = W.Button(description="ประเมินข้อเสนอ")
@@ -3058,6 +3079,7 @@ def app(db=None):
     ap_offer_fields = W.GridBox([
         ap_field("จำนวนที่ผู้ขายเสนอ", ap_offer_qty, "ชิ้น"),
         ap_field("ระยะที่ตั้งใจขาย", ap_offer_window),
+        ap_field("กว้าง × ลึก × สูง (ถ้ามี)", ap_offer_size, "ซม."),
     ])
     ap_offer_fields.add_class("ap-grid")
     ap_offer_extra_fields = W.GridBox([
@@ -3082,9 +3104,13 @@ def app(db=None):
 
     def ap_assess(_):
         try:
+            entered_size = ap_offer_size.value.strip()
+            size = intake_assessment.dimensions_from_name(entered_size or ap_name.value)
+            if entered_size and size is None:
+                raise ValueError("ใส่ขนาดให้ครบสามด้าน เช่น 200 × 90 × 76 ซม.")
             result = intake_assessment.assess(
                 _DB, ap_cat.value, ap_price.value, ap_offer_qty.value, ap_offer_window.value,
-                ap_offer_keyword.value, ap_offer_cost.value, ap_offer_net.value,
+                ap_offer_keyword.value, ap_offer_cost.value, ap_offer_net.value, size=size,
             )
         except ValueError as ex:
             ap_offer_result.value = f'<div class="ap-err" role="alert">{_e(ex)}</div>'
@@ -3134,6 +3160,12 @@ def app(db=None):
         else:
             summary += '<p class="muted">ยังไม่พบสินค้าค้างตามเกณฑ์ในผลคำนวณรอบล่าสุด</p>'
         details = f'พบรุ่นเทียบ {n:,} รุ่น'
+        if size:
+            sizes = " × ".join(f"{value:g}" for value in size)
+            details += (f' · ขนาด {sizes} ซม. เทียบเฉพาะรุ่นที่อ่านขนาดจากชื่อได้ '
+                        f'และแต่ละด้านต่างไม่เกิน 20% จากรุ่นหมวดและราคาใกล้เคียง {result["size_pool"]:,} รุ่น')
+        else:
+            details += " · ใช้หมวดและราคา เพราะยังไม่มีขนาดครบสามด้าน"
         if n < intake_assessment.MIN_PEERS:
             details += f' · ต้องมีอย่างน้อย {intake_assessment.MIN_PEERS} รุ่นจึงจะประเมินจำนวนได้'
         if result["peer_limit"] is not None:
@@ -3154,7 +3186,7 @@ def app(db=None):
         )
 
     ap_offer_run.on_click(ap_assess)
-    for field in (ap_cat, ap_price, ap_offer_qty, ap_offer_window, ap_offer_keyword, ap_offer_cost, ap_offer_net):
+    for field in (ap_cat, ap_name, ap_price, ap_offer_qty, ap_offer_window, ap_offer_keyword, ap_offer_cost, ap_offer_net, ap_offer_size):
         field.observe(lambda _: setattr(ap_offer_result, "value", ""), names="value")
     ap_inner.add_class("ppm-modal-inner")
     ap_inner.add_class("ap-inner")
@@ -3170,8 +3202,10 @@ def app(db=None):
         ap_cat.value, ap_status.value, ap_price.value, ap_lead.value = "", "ACTIVE", 0, 3
         ap_photo.value = {} if isinstance(ap_photo.value, dict) else ()
         ap_stock.value = ap_disp.value = ap_rep.value = 0
+        ap_repeat_eta.value = None
         ap_offer_qty.value, ap_offer_window.value, ap_offer_keyword.value = 1, 3, ""
         ap_offer_cost.value = ap_offer_net.value = 0
+        ap_offer_size.value = ""
         ap_offer_result.value = ""
         ap_offer_panel.selected_index = None
         ap_offer_extra.selected_index = None
@@ -3196,7 +3230,7 @@ def app(db=None):
             if ap_photo_state["content"]:
                 staged = product_photos.stage(ap_id.value.strip().upper(), REAL, ap_photo_state["content"])
             pid = _crud.add_product(_DB, ap_id.value, ap_name.value, ap_cat.value, ap_status.value, ap_price.value,
-                                    ap_lead.value, ap_blf.value, cal_m, ap_stock.value, ap_disp.value, ap_rep.value)
+                                    ap_lead.value, ap_blf.value, cal_m, ap_stock.value, ap_disp.value, ap_rep.value, ap_repeat_eta.value)
         except ValueError as ex:
             ap_msg.value = f'<div class="ap-err" role="alert">{_e(ex)}</div>'
             return
@@ -3221,7 +3255,10 @@ def app(db=None):
         name = ap_name.value.strip()
         ap_reset()
         ap_msg.value = (f'<div class="ap-ok" role="status">เพิ่ม {_e(pid)} · {_e(name)} แล้ว · {photo_message}'
-                        'สินค้าจะขึ้นในรายการและได้คำแนะนำหลังคำนวณรอบถัดไป · กรอกตัวต่อไปได้เลย</div>')
+                        'ค้นได้ทันทีจากหน้าสินค้า · คำแนะนำจะขึ้นเมื่อคำนวณรอบถัดไป</div>')
+        done.discard("prod")
+        if cur["key"] == "prod":
+            _safe(o_list, refresh)
     ap_save.on_click(ap_submit)
     ap_cancel.on_click(lambda _: setattr(add_modal.layout, "display", "none"))
 
@@ -3234,7 +3271,7 @@ def app(db=None):
                 sap = (_PHOTO.get(pid) or ("",))[0] if REAL else ""
                 _show(PV.detail_html(_DB, pid, _thumb, _pill, _act_text, close_attr=_bus_attr("close"), real=REAL, sap=sap,
                                      status_action=lambda status: _bus_attr(f"status:{status}:{pid}", status_form=True),
-                                     notice=notice))
+                                     notice=notice, delete_attr=_bus_attr(f"pdel:{pid}")))
             except Exception as ex:  # noqa: BLE001
                 _show(f'<div class="ppm-card">⚠️ {_e(ex)}</div>')
         fb_refresh()
@@ -3401,14 +3438,20 @@ def app(db=None):
             _safe(o_list, refresh)
         elif msg == "close":
             modal.layout.display = "none"
+            # ปิดหน้าต่างสินค้าแล้ว รีเฟรชรายการด้านหลัง ให้ตัวเลขสต็อก ป้ายมีโปร / มี Repeat ตรงกับที่เพิ่งแก้
+            if cur["key"] == "prod":
+                _safe(o_list, refresh)
         elif msg == "addp":
             open_add()
         elif msg == "addclose":
             add_modal.layout.display = "none"
-        elif add_modal.layout.display != "none" and cat_inner.layout.display != "none" and msg.startswith("catgroup:"):
-            index = msg.removeprefix("catgroup:")
-            if index.isascii() and index.isdecimal() and len(index) < 6 and int(index) < len(cat_groups):
-                cat_state["group"] = cat_groups[int(index)]
+        elif (add_modal.layout.display != "none" and cat_inner.layout.display != "none"
+              and msg.startswith(("catgroup:", "catsub:"))):
+            key, _, index = msg.partition(":")
+            level = "group" if key == "catgroup" else "sub"
+            options = cat_state[level + "_choices"]
+            if index.isascii() and index.isdecimal() and len(index) < 6 and int(index) < len(options):
+                cat_state[level] = options[int(index)]
                 filter_categories()
         elif add_modal.layout.display != "none" and cat_inner.layout.display != "none" and msg.startswith("catpick:"):
             code = msg.removeprefix("catpick:")
@@ -3434,6 +3477,27 @@ def app(db=None):
                 notice += " · เขียนบันทึกการเปลี่ยนสถานะไม่ได้"
             open_card(pid, notice)
             done.discard("over")
+            if cur["key"] == "prod":
+                _safe(o_list, refresh)
+            else:
+                done.discard("prod")
+        elif msg.startswith("pdel:") and cur_pid["pid"] == msg[5:] and modal.layout.display != "none":
+            # ลบสินค้า (Delete) จากหน้าต่างสินค้า: ลบข้อมูลลูกทุกตารางก่อน (FK) + สำรองแถวไว้ แล้วปิดหน้าต่าง รีเฟรชรายการ
+            pid = msg[5:]
+            try:
+                n_rows = sum(_crud0.remove_product(_DB, pid).values())
+            except Exception as ex:  # noqa: BLE001
+                try:
+                    _DB.conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+                open_card(pid, f"ลบไม่สำเร็จ: {ex}")
+                return
+            modal.layout.display = "none"
+            cur_pid["pid"] = None
+            done.discard("over")
+            pg_info.value = (f'<span class="muted">ลบสินค้า {_e(pid)} แล้ว (พร้อมข้อมูลที่เกี่ยวข้อง {n_rows:,} แถว · '
+                             'สำรองไว้ใน backup/deleted_rows.txt)</span>')
             if cur["key"] == "prod":
                 _safe(o_list, refresh)
             else:

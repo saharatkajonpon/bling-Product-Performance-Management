@@ -1,5 +1,6 @@
 """ประเมินล็อตทดลองก่อนรับสินค้าใหม่ด้วยประวัติสินค้าใกล้เคียง."""
 import math
+import re
 from statistics import median
 
 from modules.settings import CFG
@@ -9,6 +10,11 @@ HISTORY_MONTHS = 6
 MIN_OBSERVED_MONTHS = 3
 MIN_PEERS = 5
 PRICE_BAND = 0.30
+SIZE_BAND = 0.20
+_SIZE_PATTERN = re.compile(
+    r'(?<![\d.])(\d{1,4}(?:\.\d+)?)\s*[x×]\s*(\d{1,4}(?:\.\d+)?)\s*[x×]\s*'
+    r'(\d{1,4}(?:\.\d+)?)(?![\d.])\s*(mm|cm|มม\.?|ซม\.?)?', re.IGNORECASE,
+)
 
 PEER_SQL = """
 SELECT p.product_id, p.product_name, p.price,
@@ -97,7 +103,18 @@ def portfolio(db, category, horizon):
                 n_selling=len(selling), n_old=len(old))
 
 
-def assess(db, category, list_price, quantity, horizon, keyword="", unit_cost=0, expected_net_price=0):
+def dimensions_from_name(name):
+    """อ่าน กว้าง × ลึก × สูง เมื่อชื่อมีตัวเลขครบสามมิติ."""
+    match = _SIZE_PATTERN.search(name or "")
+    if not match:
+        return None
+    unit = (match[4] or "").casefold()
+    factor = 0.1 if unit in ("mm", "มม", "มม.") else 1.0
+    values = tuple(float(match[i]) * factor for i in (1, 2, 3))
+    return values if all(1 <= v <= 600 for v in values) else None
+
+
+def assess(db, category, list_price, quantity, horizon, keyword="", unit_cost=0, expected_net_price=0, size=None):
     """คืนผลเปรียบเทียบสำหรับวางแผน โดยอ่านข้อมูลอย่างเดียว."""
     if not category:
         raise ValueError("เลือกหมวดสินค้าก่อนประเมิน")
@@ -116,6 +133,13 @@ def assess(db, category, list_price, quantity, horizon, keyword="", unit_cost=0,
         category, list_price * (1 - PRICE_BAND), list_price * (1 + PRICE_BAND),
         start, as_of, keyword.strip(), MIN_OBSERVED_MONTHS,
     ))
+    pool_size = len(peers)
+    if size:
+        peers = [
+            row for row in peers
+            if (candidate := dimensions_from_name(row["product_name"]))
+            and all(abs(value - target) <= target * SIZE_BAND for value, target in zip(candidate, size))
+        ]
     gross_margin = ((expected_net_price - unit_cost) / expected_net_price) if expected_net_price else None
     result = {"start": start, "as_of": as_of, "peers": peers, "gross_margin": gross_margin,
               "investment": unit_cost * quantity if unit_cost else None,
@@ -131,7 +155,7 @@ def assess(db, category, list_price, quantity, horizon, keyword="", unit_cost=0,
     level = context["level"]
     # เขียว: ล็อตไม่เกินที่รุ่นเทียบขายได้ และไม่ดันสต็อกหมวดเกินเป้า · ส้ม: รับได้เฉพาะแทนรุ่นเก่า (ใช้ยอดรุ่นเทียบอย่างเดียว)
     if level == "green" and peer_limit is not None and context["headroom"] is not None:
-        result["trial_qty"] = min(peer_limit, max(context["headroom"], 0)) or peer_limit
+        result["trial_qty"] = min(peer_limit, max(context["headroom"], 0))
     if gross_margin is not None and gross_margin <= 0:
         verdict, level = "ทบทวนราคาหรือต้นทุนก่อนรับ", "red"
     elif level == "red":
@@ -140,6 +164,8 @@ def assess(db, category, list_price, quantity, horizon, keyword="", unit_cost=0,
         verdict = "ข้อมูลสถานการณ์หมวดยังไม่พอ"
     elif peer_limit is None:
         verdict, level = "ข้อมูลรุ่นเทียบยังไม่พอ · ดูสถานการณ์หมวดประกอบ", "none"
+    elif result["trial_qty"] == 0 and peer_limit:
+        verdict, level = "ชะลอการรับ · พื้นที่ตามเป้าของหมวดยังไม่พอสำหรับ 1 ชิ้น", "orange"
     elif result["trial_qty"] == 0:
         verdict, level = "ยังไม่แนะนำ · รุ่นที่คล้ายกันแทบขายไม่ได้", "red"
     elif level == "orange":
@@ -148,4 +174,4 @@ def assess(db, category, list_price, quantity, horizon, keyword="", unit_cost=0,
         verdict, level = "รับได้ แต่ควรต่อรองลดล็อต", "yellow"
     else:
         verdict = "รับได้ · หมวดยังมีที่ว่าง จำนวนอยู่ในช่วงปลอดภัย"
-    return dict(result, verdict=verdict, level=level, portfolio=context, peer_limit=peer_limit)
+    return dict(result, verdict=verdict, level=level, portfolio=context, peer_limit=peer_limit, size=size, size_pool=pool_size)
