@@ -19,7 +19,7 @@ os.environ.setdefault("PH_NO_WINDOW", "1")      # ไม่เปิดหน้
 
 from IPython.display import HTML, Image, display as _ipy_display  # noqa: E402
 import threading  # noqa: E402
-from modules import product_view as PV  # noqa: E402
+from modules import product_photos, product_view as PV  # noqa: E402
 
 _SINK = threading.local()   # ระหว่างคำนวณเบื้องหลัง ผลที่จะแสดงจะเก็บไว้ที่นี่ก่อน
 
@@ -388,7 +388,10 @@ _IMG_W = 200   # ขนาดรูปที่ขอจาก Google (รูป
 
 
 def _img_src(pid):
-    """คืนรูปจริงแบบฝังในหน้า (data URI) ถ้ามีไฟล์ ไม่มีคืน None"""
+    """คืนรูปที่เพิ่มในแอปหรือรูปจากแหล่งเดิม."""
+    local = product_photos.source(pid, REAL, 120 if _IMG_W <= 120 else 480)
+    if local:
+        return local
     if REAL:
         ph = _PHOTO.get(pid)
         return f"https://lh3.googleusercontent.com/d/{ph[1]}=w{_IMG_W}" if ph and ph[1] else None
@@ -1337,6 +1340,13 @@ APP_CSS = """
 .ppm-nav.on{background:#3B302A !important;color:#FFFDF9 !important;box-shadow:0 6px 16px -6px rgba(0,0,0,.45) !important}
 .ppm-main{flex:1;background:#FFFDF9;border-radius:18px;box-shadow:0 10px 40px -12px rgba(0,0,0,.30);padding:18px 22px;min-width:0;gap:10px}
 .ppm-tools{gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 4px}
+.ppm-shell .ppm-product-toolbar,.ppm-shell .ppm-product-filters{
+ padding:8px 12px;border:1px solid var(--pearl-line);border-radius:12px;background:var(--pearl-card);
+ overflow:visible;align-items:center;gap:9px;margin:0 0 8px;
+}
+.ppm-shell .ppm-product-toolbar .ppm-add-box{margin-left:auto}
+.ppm-shell .ppm-product-filters{background:var(--pearl-inset)}
+.ppm-product-toolbar .widget-text{max-width:100%}
 .ppm-pill.jupyter-button,.ppm-pill{height:38px !important;border-radius:999px !important;background:#FFFDF9 !important;color:#2E2622 !important;
  border:1px solid #E6DDD1 !important;box-shadow:none !important;padding:0 16px !important;font-size:14px !important;width:auto !important}
 .ppm-pill:hover{background:#EFE8DE !important}
@@ -1932,6 +1942,89 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 </style>
 """
 
+# ===== motion การเคลื่อนไหวทั้งระบบ: ให้กล่อง/การ์ดทุกหน้าค่อยๆ ลอยเปิดขึ้นทีละใบเหมือนหน้ากราฟ =====
+_MOTION_JS = (
+    "if(!window.__blingMotion){window.__blingMotion=1;"
+    "var RM=window.matchMedia&&window.matchMedia('(prefers-reduced-motion:reduce)');"
+    "var CARD_SEL='.ocs .oc,.ov2 > .ppm-card,.ov-cat-bottom,.ppm-card:not(.ov-glass),.ppm-kpi,.ppm-promo-imp,.pc-grid > .pc,.pz-v,.dact,.dleft,.qgrid > .ppm-card';"
+    "var BAR_SEL='.cb > i > i,.pz .bar .fill';"
+    "function isVis(el){if(!el||!el.isConnected)return false;"
+    "var cs=getComputedStyle(el);if(cs.display==='none'||cs.visibility==='hidden')return false;"
+    "return !!(el.offsetWidth||el.offsetHeight||el.getClientRects().length);}"
+    "function playBoxes(root,onlyNew){if(!root||(RM&&RM.matches))return;"
+    "var list=[];root.querySelectorAll(CARD_SEL).forEach(function(el){"
+    "if(el.closest('.ov-glass'))return;"
+    "if(el.matches('details.ppm-sql')&&!el.open)return;"
+    "if(!isVis(el))return;"
+    "if(onlyNew&&el.dataset.ppmMot==='1')return;"
+    "list.push(el);});"
+    "if(!list.length)return;"
+    "var dense=list.length>=8&&list[0].classList.contains('pc');"
+    "var step=dense?28:55,cap=dense?340:420,maxN=dense?18:24;"
+    "list.forEach(function(el,idx){el.dataset.ppmMot='1';"
+    "if(idx>=maxN)return;"
+    "el.classList.remove('ppm-m-in','ppm-m-dense');"
+    "void el.offsetWidth;"
+    "el.style.setProperty('--m-delay',Math.min(idx*step,cap)+'ms');"
+    "el.classList.add('ppm-m-in');"
+    "if(dense)el.classList.add('ppm-m-dense');"
+    "clearTimeout(el._ppmMt);"
+    "el._ppmMt=setTimeout(function(){el.classList.remove('ppm-m-in','ppm-m-dense');el.style.removeProperty('--m-delay');},900);});"
+    "root.querySelectorAll(BAR_SEL).forEach(function(b,idx){if(!isVis(b))return;"
+    "if(onlyNew&&b.dataset.ppmBmot==='1')return;b.dataset.ppmBmot='1';"
+    "b.classList.remove('ppm-bar-in');void b.offsetWidth;"
+    "b.style.setProperty('--m-delay',Math.min(100+idx*45,380)+'ms');"
+    "b.classList.add('ppm-bar-in');"
+    "clearTimeout(b._ppmBt);b._ppmBt=setTimeout(function(){b.classList.remove('ppm-bar-in');b.style.removeProperty('--m-delay');},1000);});}"
+    "function playModal(m){if(!m||(RM&&RM.matches))return;"
+    "var dlg=m.querySelector('.ppm-modal-inner,.ppm-sqlpop-in,.peer-dialog');"
+    "m.classList.remove('ppm-bd-in');void m.offsetWidth;m.classList.add('ppm-bd-in');"
+    "setTimeout(function(){m.classList.remove('ppm-bd-in');},400);"
+    "if(dlg){dlg.classList.remove('ppm-pop-in');void dlg.offsetWidth;dlg.classList.add('ppm-pop-in');"
+    "setTimeout(function(){dlg.classList.remove('ppm-pop-in');},520);}"
+    "setTimeout(function(){playBoxes(dlg||m,false);},45);}"
+    "function bindShell(shell){if(!shell||shell._ppmMotBound)return;shell._ppmMotBound=1;"
+    "var main=shell.querySelector('.ppm-main');var qTimer=null,qForce=false;"
+    "function sched(root,force){if(force)qForce=true;clearTimeout(qTimer);"
+    "qTimer=setTimeout(function(){var f=qForce;qForce=false;playBoxes(root,!f);},36);}"
+    "if(main){"
+    "var lastPg=Array.from(main.classList).find(function(c){return c.indexOf('pg-')===0;})||'';"
+    "new MutationObserver(function(muts){"
+    "var pgNow=Array.from(main.classList).find(function(c){return c.indexOf('pg-')===0;})||'';"
+    "if(pgNow&&pgNow!==lastPg){lastPg=pgNow;sched(main,true);return;}"
+    "var added=false;muts.forEach(function(m){if(m.type==='childList'&&m.addedNodes&&m.addedNodes.length)added=true;});"
+    "if(added)sched(main,false);"
+    "}).observe(main,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});"
+    "sched(main,true);}"
+    "shell.querySelectorAll('.ppm-modal').forEach(function(m){"
+    "var wasOpen=getComputedStyle(m).display!=='none';"
+    "new MutationObserver(function(muts){"
+    "var nowOpen=getComputedStyle(m).display!=='none';"
+    "if(nowOpen&&!wasOpen){wasOpen=true;playModal(m);}"
+    "else if(!nowOpen){wasOpen=false;}"
+    "else if(nowOpen&&muts.some(function(x){return x.type==='childList'&&x.addedNodes&&x.addedNodes.length;})){"
+    "setTimeout(function(){playBoxes(m,true);},28);}"
+    "}).observe(m,{attributes:true,attributeFilter:['style','class'],childList:true,subtree:true});});"
+    "new MutationObserver(function(muts){muts.forEach(function(m){"
+    "(m.addedNodes||[]).forEach(function(n){if(n.nodeType===1&&n.classList&&n.classList.contains('ppm-sqlpop'))playModal(n);});"
+    "});}).observe(shell,{childList:true});"
+    "shell.addEventListener('click',function(ev){"
+    "var it=ev.target.closest&&ev.target.closest('.ppm-tabs .widget-toggle-button');"
+    "if(it&&main){setTimeout(function(){sched(main,true);},40);}"
+    "var t=ev.target.closest&&ev.target.closest('.pz-t');"
+    "if(t){var pz=t.closest('.pz');var k=t.dataset&&t.dataset.k;"
+    "if(pz&&k)setTimeout(function(){var pane=pz.querySelector('.pz-p-'+k);if(pane)playBoxes(pane,false);},20);}"
+    "var seg=ev.target.closest&&ev.target.closest('.ov-seg-btn');"
+    "if(seg&&seg.getAttribute('data-mode')==='card'){var sec=seg.closest('.ov-sec');"
+    "if(sec)setTimeout(function(){playBoxes(sec,false);},20);}"
+    "var pb=ev.target.closest&&ev.target.closest('.peer-btn,[data-metric]');"
+    "if(pb){var pz2=pb.closest('.pz');setTimeout(function(){var pop=pz2&&pz2.querySelector('.peer-pop.on');if(pop)playModal(pop);},20);}"
+    "},false);}"
+    "window.__blingBindMotion=bindShell;"
+    "document.querySelectorAll('.ppm-shell').forEach(bindShell);}"
+    "else if(window.__blingBindMotion){document.querySelectorAll('.ppm-shell').forEach(window.__blingBindMotion);}"
+)
+
 # ===== ripple ตอนกดปุ่มทั้งระบบ: ติดตั้งตัวฟังคลิกครั้งเดียวต่อหน้า (ผ่าน img onerror เพราะ HTML widget ไม่รัน <script>) =====
 _RIPPLE_JS = (
     "if(!window.__blingRipple){window.__blingRipple=1;"
@@ -1994,6 +2087,17 @@ R7_CSS = """<style>
 .ppm-shell .ap-f{overflow:visible !important;height:auto !important;min-width:0}
 .ppm-shell .ap-f .widget-text,.ppm-shell .ap-f .widget-dropdown{width:100% !important;margin:0 !important;height:auto !important;overflow:visible !important}
 .ppm-shell .ap-f input,.ppm-shell .ap-f select{height:36px !important;border-radius:10px !important}
+.ppm-shell .ap-category-panel{gap:10px}
+.ap-cat-selected{color:var(--pearl-ink);margin:4px 0;overflow-wrap:anywhere}
+.ap-cat-selected small,.ap-cat-option small{color:var(--pearl-muted)}
+.ap-cat-list{max-height:min(42vh,320px);overflow:auto;padding:2px 5px 2px 2px}
+.ap-cat-list h3{font-size:15px;margin:4px 0 8px;color:var(--pearl-ink)}
+.ap-cat-option{box-sizing:border-box;display:flex;justify-content:space-between;gap:12px;text-align:left;
+ width:100%;padding:8px 12px;margin:0 0 6px;border:1px solid var(--pearl-line);border-radius:9px;
+ background:var(--pearl-card);color:var(--pearl-ink);cursor:pointer;font:inherit}
+.ap-cat-option span{overflow-wrap:anywhere}
+.ap-cat-option small{flex:0 0 auto}
+.ap-cat-option:hover,.ap-cat-option:focus-visible{outline:1px solid var(--pearl-ink);outline-offset:-1px}
 .ppm-shell .ap-btns{display:flex !important;justify-content:flex-end;gap:8px;margin-top:8px}
 .ap-err,.ap-ok{border-radius:10px;padding:9px 12px;font-size:13px;margin:4px 0}
 .ap-err{color:#B42318;background:#FDECEC}.ap-ok{color:#166534;background:#E6F6EA}
@@ -2064,6 +2168,78 @@ R7_CSS = """<style>
 .ppm-ripple{position:absolute;border-radius:50%;pointer-events:none;background:currentColor;opacity:.22;transform:scale(0);
  animation:ppm-rip .6s ease-out forwards;z-index:0}
 @keyframes ppm-rip{to{transform:scale(1);opacity:0}}
+/* ===== ดีไซน์หน้าสินค้า + ฟอร์มเพิ่มสินค้า (รอบ Boss: ทันสมัย ใช้ง่าย) ===== */
+/* แท็บสถานะ: เส้นใต้แบบโปร่ง แทนปุ่มกรอบทึบ */
+.ppm-shell .ppm-status-tabs{border-bottom:1px solid var(--pearl-line) !important;margin:4px 0 12px !important;gap:2px}
+.ppm-shell .ppm-status-tabs .widget-toggle-button{height:38px !important;border:0 !important;border-radius:0 !important;background:transparent !important;
+ box-shadow:none !important;margin:0 14px -1px 0 !important;padding:0 2px !important;color:var(--pearl-muted) !important;font-weight:500 !important;
+ border-bottom:2.5px solid transparent !important;letter-spacing:.02em}
+.ppm-shell .ppm-status-tabs .widget-toggle-button:hover{color:var(--pearl-ink) !important}
+.ppm-shell .ppm-status-tabs .widget-toggle-button.mod-active,.ppm-shell.theme-dark .ppm-status-tabs .widget-toggle-button.mod-active{
+ background:transparent !important;color:var(--pearl-ink) !important;border-bottom-color:var(--pearl-ink) !important;font-weight:700 !important}
+/* ปุ่มตัวกรอง: ไอคอนกรวย */
+.ppm-shell .ppm-product-toolbar .widget-toggle-button.ppm-pill{display:inline-flex !important;align-items:center;gap:6px}
+.ppm-shell .ppm-product-toolbar .widget-toggle-button.ppm-pill::before{content:'';width:14px;height:14px;flex:0 0 14px;background:currentColor;
+ -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M2 3h12L9.5 8.6V13l-3 1.2V8.6z'/%3E%3C/svg%3E") center/contain no-repeat;
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M2 3h12L9.5 8.6V13l-3 1.2V8.6z'/%3E%3C/svg%3E") center/contain no-repeat}
+/* การ์ดสินค้า: รูปเตี้ยลง เงานุ่ม ลอยเมื่อชี้ */
+.ppm-shell .pc-top{height:176px !important}
+.ppm-shell .pc-grid > .pc{border-radius:18px !important;box-shadow:0 1px 2px rgba(20,20,20,.04),0 6px 18px -12px rgba(20,20,20,.18) !important;
+ transition:transform .18s cubic-bezier(.22,1,.36,1),box-shadow .18s ease !important}
+.ppm-shell .pc-grid > .pc:hover{transform:translateY(-3px);box-shadow:0 14px 30px -16px rgba(20,20,20,.32) !important}
+.ppm-shell .pc-name{font-weight:600 !important;line-height:1.35}
+/* ฟอร์มเพิ่มสินค้า: หัวข้อแต่ละส่วน + ปุ่มบันทึกติดล่าง */
+.ap-sec{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;color:var(--pearl-ink);margin:18px 0 8px;
+ padding-top:14px;border-top:1px solid var(--pearl-line)}
+.ap-sections > .widget-html:first-child .ap-sec{border-top:0;padding-top:0;margin-top:6px}
+.ap-sec span{width:24px;height:24px;border-radius:50%;background:var(--pearl-ink);color:var(--pearl-card);display:inline-flex;
+ align-items:center;justify-content:center;font-size:12px;flex:none}
+.ap-sec small{font-weight:400;font-size:12px;color:var(--pearl-muted)}
+.ppm-shell .ap-sections .ap-grid{margin:0 0 4px !important}
+.ppm-shell .ap-photo{margin-bottom:6px}
+.ppm-shell .ap-photo .widget-hbox{gap:8px;align-items:center}
+.ppm-shell button.ap-cat-btn,.ppm-shell .ap-cat-btn.jupyter-button{width:100% !important;height:36px !important;justify-content:space-between !important;
+ display:flex !important;align-items:center;padding:0 12px !important;border-radius:10px !important;border:1px solid #C7B7A0 !important;
+ background:var(--pearl-card) !important;color:var(--pearl-ink) !important;font-weight:500 !important;box-shadow:none !important}
+.ppm-shell button.ap-cat-btn{box-sizing:border-box !important;margin:0 !important}
+/* ป๊อปอัปเลือกหมวด: ช่องค้นหาใหญ่มีแว่นขยาย · ไม่มีแถบเลื่อนแนวนอน · ปุ่มกลับเล็กชิดขวา */
+.ppm-shell .ap-category-panel{overflow-x:hidden !important}
+.ppm-shell .ap-category-panel .widget-text input{height:42px !important;border-radius:12px !important;padding-left:38px !important;font-size:14.5px !important;
+ background:var(--pearl-card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23777' stroke-width='1.6'%3E%3Ccircle cx='7' cy='7' r='4.6'/%3E%3Cpath d='M10.5 10.5l3.3 3.3' stroke-linecap='round'/%3E%3C/svg%3E") 13px center/16px no-repeat !important}
+.ppm-shell .ap-category-panel > .jupyter-button:last-child,.ppm-shell .ap-category-panel > button:last-child{width:auto !important;align-self:flex-end;min-width:140px;margin-top:10px !important}
+.ppm-shell .ap-category-panel .widget-text{width:100% !important;margin:6px 0 !important}
+.ppm-shell .ap-f .widget-vbox{overflow:visible !important;min-width:0}
+.ppm-shell .ap-cat-btn::after{content:'';width:10px;height:10px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;
+ transform:rotate(45deg) translate(-2px,-2px);opacity:.6}
+.ap-cat-selected{font-size:12.5px;padding:4px 10px;border-radius:999px;background:var(--pearl-inset);display:inline-block}
+/* ส่วนประเมิน: กล่องการ์ดมีขอบ หัวพับ/กาง มีลูกศร (แทน □) */
+.ppm-shell .ap-acc{border:1px solid var(--pearl-line) !important;border-radius:14px !important;overflow:hidden;margin:14px 0 6px !important;background:var(--pearl-card)}
+.ppm-shell .ap-acc-sub{margin:8px 0 !important;border-radius:10px !important}
+.ppm-shell .ap-acc .jupyter-widget-Collapse-header,.ppm-shell .ap-acc .p-Collapse-header,.ppm-shell .ap-acc .lm-Collapse-header{
+ background:var(--pearl-inset) !important;border:0 !important;padding:11px 14px !important;font-weight:700 !important;color:var(--pearl-ink) !important;
+ display:flex !important;align-items:center;gap:8px;cursor:pointer}
+.ppm-shell .ap-acc-sub .jupyter-widget-Collapse-header{font-weight:500 !important;font-size:13px}
+.ppm-shell .ap-acc .jupyter-widget-Collapse-header i,.ppm-shell .ap-acc .jupyter-widget-Collapse-header .fa{display:none !important}
+.ppm-shell .ap-acc .jupyter-widget-Collapse-header::before{content:'';width:8px;height:8px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;
+ transform:rotate(-45deg);transition:transform .15s;flex:none}
+.ppm-shell .ap-acc .jupyter-widget-Collapse-open > .jupyter-widget-Collapse-header::before{transform:rotate(45deg)}
+.ppm-shell .ap-acc .jupyter-widget-Collapse-contents{border:0 !important;padding:12px 14px !important;background:transparent !important}
+.ppm-shell .ap-inner > .ap-btns{position:sticky;bottom:-18px;z-index:3;background:var(--pearl-panel);margin:10px -26px -18px !important;
+ padding:12px 26px 14px !important;border-top:1px solid var(--pearl-line);box-shadow:0 -10px 18px -14px rgba(0,0,0,.25)}
+.ppm-shell .ap-inner > .ap-btns .jupyter-button{min-width:120px}
+/* motion ค่อยๆ เปิดกล่องทุกหน้าและหน้าต่างป๊อปอัป (โทนเดียวกับหน้ากราฟ) */
+@keyframes ppm-box-in{from{opacity:0;transform:translateY(11px) scale(.986)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes ppm-pop-in{from{opacity:0;transform:translateY(14px) scale(.965)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes ppm-bd-in{from{opacity:0}to{opacity:1}}
+@keyframes ppm-bar-in{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.ppm-m-in{animation:ppm-box-in .44s cubic-bezier(.22,.72,.24,1) var(--m-delay,0ms) backwards;will-change:opacity,transform}
+.ppm-m-in.ppm-m-dense{animation-duration:.36s}
+.ppm-pop-in{animation:ppm-pop-in .34s cubic-bezier(.22,.72,.24,1) backwards}
+.ppm-bd-in{animation:ppm-bd-in .22s ease-out backwards}
+.ppm-bar-in{transform-origin:left center;animation:ppm-bar-in .52s cubic-bezier(.22,.72,.24,1) var(--m-delay,100ms) backwards}
+@media (prefers-reduced-motion:reduce){
+ .ppm-m-in,.ppm-pop-in,.ppm-bd-in,.ppm-bar-in{animation:none !important}
+}
 </style>
 """
 
@@ -2357,6 +2533,8 @@ def app(db=None):
     pg_info = W.HTML(value="")
 
     def refresh(*_):
+        advanced = sum(bool(w.value) for w in (f_dec, f_cat, f_star, *chips.values()))
+        b_filters.description = f"ตัวกรอง ({advanced})" if advanced else "ตัวกรอง"
         where, args = ["h.as_of_month_no = ?"], [m]
         if not chips["all"].value:
             where.append(SCOPE_SQL)
@@ -2675,7 +2853,7 @@ def app(db=None):
     modal.layout.display = "none"
 
     # หน้าต่างเพิ่มสินค้าใหม่ (ปุ่ม + ในหน้าสินค้า) · INSERT ลง product + stock_now
-    from modules import crud as _crud
+    from modules import crud as _crud, intake_assessment
 
     def ap_field(label, w, hint=""):
         lab_w = W.HTML(f'<div class="ap-lab">{_e(label)}' + (f' <span>{_e(hint)}</span>' if hint else "") + '</div>')
@@ -2683,12 +2861,123 @@ def app(db=None):
         box_ = W.VBox([lab_w, w])
         box_.add_class("ap-f")
         return box_
-    ap_cats = _DB.query("SELECT mch_code, mch_name, mch1_name FROM category ORDER BY mch1_name, mch_name")
+    ap_cats = _DB.query(
+        "SELECT mch_code, mch_name, mch1_name, mch2_name FROM category ORDER BY mch2_name, mch1_name, mch_name, mch_code"
+    )
     ap_blfs = _DB.query("SELECT blf_class, buffer_month FROM blf_class ORDER BY blf_class")
     ap_id = W.Text(placeholder="เช่น 3600123")
     ap_name = W.Text(placeholder="ชื่อสินค้า")
-    ap_cat = W.Dropdown(options=[("เลือกหมวด", "")] + [(f'{c["mch1_name"]} · {c["mch_name"]}', c["mch_code"]) for c in ap_cats],
-                        value="")
+    cat_aliases = {
+        "โซฟา": ("sofa", "couch"), "เก้าอี้": ("chair", "stool"), "โต๊ะ": ("table", "desk"),
+        "เตียง": ("bed",), "ตู้": ("cabinet", "wardrobe"), "หนัง": ("leather",), "โคมไฟ": ("lamp", "light"),
+    }
+    cat_labels = {
+        row["mch_code"]: " › ".join(dict.fromkeys([row["mch2_name"], row["mch1_name"], row["mch_name"]]))
+        for row in ap_cats
+    }
+    cat_groups = list(dict.fromkeys(row["mch2_name"] for row in ap_cats))
+    ap_cat = W.Text(value="")  # รหัสหมวดย่อยที่ยืนยันแล้ว ใช้ร่วมกับผลประเมิน
+    ap_cat_display = W.HTML()
+    ap_cat_open = W.Button(description="เลือกหมวด", tooltip="ค้นหาหมวดหรือเปิดดูหมวดทั้งหมด")
+    ap_cat_open.add_class("ppm-pill")
+    ap_cat_picker = W.VBox([ap_cat_open, ap_cat_display])
+    ap_cat_search = W.Text(placeholder="เช่น โซฟา / Sofa / รหัสหมวด", continuous_update=True)
+    ap_cat_search.layout.width = "100%"
+    cat_browse = W.Button(description="ดูหมวดทั้งหมด")
+    cat_back = W.Button(description="กลับไปหมวดใหญ่")
+    cat_close = W.Button(description="กลับไปฟอร์ม")
+    for control in (cat_browse, cat_back, cat_close):
+        control.add_class("ppm-pill")
+    cat_results = W.HTML()
+    cat_state = {"browse": False, "group": None, "choices": set()}
+    cat_toolbar = W.HBox([cat_browse, cat_back])
+    cat_toolbar.add_class("ppm-tools")
+    cat_inner = W.VBox([
+        W.HTML('<div class="ap-top"><div><h2>เลือกหมวดสินค้า</h2><p>ค้นหา แล้วเลือกหมวดใหญ่ก่อนเลือกหมวดย่อย</p></div></div>'),
+        ap_cat_search, cat_toolbar, cat_results, cat_close,
+    ])
+    cat_inner.add_class("ppm-modal-inner")
+    cat_inner.add_class("ap-inner")
+    cat_inner.add_class("ap-category-panel")
+    cat_inner.layout.display = "none"
+
+    def filter_categories(_=None):
+        query = ap_cat_search.value.strip().casefold()
+        for alias in cat_aliases:
+            query = query.replace(alias, f" {alias} ")
+        words = query.split()
+        group = cat_state["group"]
+        cat_back.layout.display = "" if group is not None else "none"
+        cat_browse.layout.display = "" if not words and not cat_state["browse"] else "none"
+        cat_state["choices"] = set()
+        if not words and not cat_state["browse"]:
+            cat_results.value = '<p class="muted" role="status">พิมพ์คำค้น หรือกดดูหมวดทั้งหมด</p>'
+            return
+        matches = {}
+        for row in ap_cats:
+            code, main = row["mch_code"], row["mch2_name"]
+            haystack = f"{code} {cat_labels[code]}".casefold()
+            if all(any(value in haystack for value in (word, *cat_aliases.get(word, ()))) for word in words):
+                matches.setdefault(main, []).append(row)
+        if group is None:
+            rows = [
+                (main, f'{len(matches[main]):,} หมวดย่อย', f"catgroup:{index}")
+                for index, main in enumerate(cat_groups) if main in matches
+            ]
+            label = "เลือกหมวดใหญ่"
+        else:
+            rows = [
+                (" › ".join(dict.fromkeys([r["mch1_name"], r["mch_name"]])), r["mch_code"], f'catpick:{r["mch_code"]}')
+                for r in matches.get(group, ())
+            ]
+            cat_state["choices"] = {r["mch_code"] for r in matches.get(group, ())}
+            label = f"{group} › เลือกหมวดย่อย"
+        if rows:
+            items = "".join(f'<button type="button" class="ap-cat-option" {_bus_attr(action)}>'
+                            f'<span>{_e(name)}</span><small>{_e(hint)}</small></button>'
+                            for name, hint, action in rows)
+            cat_results.value = f'<div class="ap-cat-list"><h3>{_e(label)}</h3>{items}</div>'
+        else:
+            cat_results.value = '<p class="muted" role="status">ไม่พบหมวด ลองใช้ชื่อหมวดหลักหรือรหัสอื่น</p>'
+
+    def reset_category_search(_=None):
+        cat_state.update(browse=False, group=None, choices=set())
+        ap_cat_search.value = ""
+        filter_categories()
+
+    def cat_search_changed(_):
+        cat_state.update(group=None, browse=False)
+        filter_categories()
+
+    def browse_categories(_):
+        cat_state.update(browse=True, group=None)
+        filter_categories()
+
+    def cat_go_back(_):
+        cat_state["group"] = None
+        filter_categories()
+
+    def close_category_picker(_=None):
+        cat_inner.layout.display = "none"
+        ap_inner.layout.display = ""
+
+    def open_category_picker(_):
+        reset_category_search()
+        ap_inner.layout.display = "none"
+        cat_inner.layout.display = "flex"
+
+    def render_category_selection(_=None):
+        code = ap_cat.value
+        ap_cat_display.value = (f'<div class="ap-cat-selected">{_e(cat_labels[code])} <small>{_e(code)}</small></div>'
+                                if code in cat_labels else "")
+        ap_cat_open.description = "เปลี่ยนหมวด" if code else "เลือกหมวด"
+
+    ap_cat_search.observe(cat_search_changed, names="value")
+    ap_cat.observe(render_category_selection, names="value")
+    cat_browse.on_click(browse_categories)
+    cat_back.on_click(cat_go_back)
+    cat_close.on_click(close_category_picker)
+    ap_cat_open.on_click(open_category_picker)
     ap_status = W.Dropdown(options=[(s.upper(), s) for s in _crud.APP_STATUSES], value="ACTIVE")
     ap_price = W.FloatText(value=0)
     ap_lead = W.FloatText(value=3)
@@ -2702,27 +2991,146 @@ def app(db=None):
     ap_cancel = W.Button(description="ยกเลิก")
     ap_cancel.add_class("ppm-pill")
     ap_head = W.HTML()
-    ap_grid = W.GridBox([ap_field("รหัสสินค้า", ap_id), ap_field("ชื่อสินค้า", ap_name),
-                         ap_field("หมวดสินค้า", ap_cat), ap_field("สถานะ", ap_status),
-                         ap_field("ราคาป้าย (บาท รวม VAT)", ap_price), ap_field("เวลาสั่งผลิต", ap_lead, "เดือน"),
-                         ap_field("BLF Class", ap_blf, "ของเผื่อ"), ap_field("สต็อกในคลัง", ap_stock, "ชิ้น"),
-                         ap_field("ตัวโชว์ทุกสาขา", ap_disp, "ตัว"), ap_field("สั่งแล้วรอเข้า (Repeat)", ap_rep, "ชิ้น")])
-    ap_grid.add_class("ap-grid")
+    # ดีไซน์ฟอร์ม: แบ่ง 2 ส่วนมีหัวข้อ (ข้อมูลสินค้า · ราคาและสต็อก) อ่านง่ายกว่ากริดยาวชั้นเดียว
+    ap_cat_open.add_class("ap-cat-btn")
+    ap_grid_info = W.GridBox([ap_field("รหัสสินค้า", ap_id), ap_field("ชื่อสินค้า", ap_name),
+                              ap_field("หมวดสินค้า", ap_cat_picker), ap_field("สถานะ", ap_status)])
+    ap_grid_stock = W.GridBox([ap_field("ราคาป้าย (บาท รวม VAT)", ap_price), ap_field("เวลาสั่งผลิต", ap_lead, "เดือน"),
+                               ap_field("Class", ap_blf, "ของเผื่อ"), ap_field("สต็อกในคลัง", ap_stock, "ชิ้น"),
+                               ap_field("ตัวโชว์ทุกสาขา", ap_disp, "ตัว"), ap_field("สั่งแล้วรอเข้า (Repeat)", ap_rep, "ชิ้น")])
+    for g in (ap_grid_info, ap_grid_stock):
+        g.add_class("ap-grid")
+    ap_grid = W.VBox([W.HTML('<div class="ap-sec"><span>1</span>ข้อมูลสินค้า</div>'), ap_grid_info,
+                      W.HTML('<div class="ap-sec"><span>2</span>ราคาและสต็อก</div>'), ap_grid_stock])
+    ap_grid.add_class("ap-sections")
+    ap_photo = W.FileUpload(accept=".jpg,.jpeg,.png,.webp", multiple=False, description="เลือกรูปสินค้า", icon="")
+    ap_photo.add_class("ppm-up-ic")              # ไอคอนอัปโหลดวาดด้วย CSS (แทน □)
+    ap_photo_remove = W.Button(description="เอารูปออก")
+    ap_photo_remove.add_class("ppm-pill")
+    ap_photo_remove.layout.display = "none"
+    ap_photo_note = W.HTML()
+    ap_photo_state = {"content": None, "error": None}
+
+    def photo_change(ch):
+        value = ch["new"]
+        files = list(value.values()) if isinstance(value, dict) else value
+        ap_photo_state.update(content=None, error=None)
+        ap_photo_note.value = ""
+        ap_photo_remove.layout.display = "" if files else "none"
+        if files:
+            try:
+                content = product_photos.prepare(bytes(files[0]["content"]))
+                ap_photo_state["content"] = content
+                ap_photo_note.value = (f'<img src="{product_photos.data_uri(content)}" alt="ตัวอย่างรูปสินค้า" '
+                                       'style="width:96px;height:76px;object-fit:contain;border-radius:8px">')
+            except ValueError as ex:
+                ap_photo_state["error"] = str(ex)
+                ap_photo_note.value = f'<p class="ap-err" role="alert">{_e(ex)}</p>'
+
+    ap_photo.observe(photo_change, names="value")
+    ap_photo_remove.on_click(lambda _: setattr(ap_photo, "value", {} if isinstance(ap_photo.value, dict) else ()))
+    photo_controls = W.HBox([ap_photo, ap_photo_remove])
+    ap_photo_box = W.VBox([W.HTML('<div class="ap-sec"><span>3</span>รูปสินค้า <small>ไม่บังคับ · JPG / PNG / WebP ไม่เกิน 5 MB</small></div>'),
+                           photo_controls, ap_photo_note])
+    ap_photo_box.add_class("ap-photo")
     ap_btns = W.HBox([ap_save, ap_cancel])
     ap_btns.add_class("ap-btns")
     ap_sql = W.HTML(f'<details class="ap-sqlx"><summary>ดู SQL ที่ใช้เพิ่มสินค้า</summary><pre>{_e(_crud.ADD_PRODUCT_SQL)}</pre></details>')
-    ap_inner = W.VBox([ap_head, ap_grid, ap_msg, ap_btns, ap_sql])
+    ap_offer_qty = W.BoundedIntText(value=1, min=1, max=1000000)
+    ap_offer_window = W.Dropdown(options=[("3 เดือน", 3), ("6 เดือน", 6)], value=3)
+    ap_offer_keyword = W.Text(placeholder="เช่น หนัง หรือ Leather")
+    ap_offer_cost, ap_offer_net = W.FloatText(value=0), W.FloatText(value=0)
+    ap_offer_result = W.HTML()
+    ap_offer_run = W.Button(description="ประเมินข้อเสนอ")
+    ap_offer_run.add_class("ppm-pill")
+    ap_offer_fields = W.GridBox([
+        ap_field("จำนวนที่ผู้ขายเสนอ", ap_offer_qty, "ชิ้น"),
+        ap_field("ระยะที่ตั้งใจขาย", ap_offer_window),
+    ])
+    ap_offer_fields.add_class("ap-grid")
+    ap_offer_extra_fields = W.GridBox([
+        ap_field("คำค้นรุ่นเทียบ", ap_offer_keyword),
+        ap_field("ต้นทุนรวมต่อชิ้น", ap_offer_cost, "บาท ไม่รวม VAT"),
+        ap_field("ราคาขายคาดหลังส่วนลด", ap_offer_net, "บาท ไม่รวม VAT"),
+    ])
+    ap_offer_extra_fields.add_class("ap-grid")
+    ap_offer_extra = W.Accordion(children=[ap_offer_extra_fields], selected_index=None)
+    ap_offer_extra.set_title(0, "เจาะจงรุ่นเทียบหรือดูส่วนต่าง (ไม่บังคับ)")
+    ap_offer_guide = W.HTML(
+        '<p>ใช้หมวดและราคาป้ายที่กรอกด้านบน ใส่จำนวนที่เสนอเพื่อดูว่าควรทดลองรับกี่ชิ้น</p>'
+    )
+    ap_offer_panel = W.Accordion(
+        children=[W.VBox([ap_offer_guide, ap_offer_fields, ap_offer_extra, ap_offer_run, ap_offer_result])], selected_index=None,
+    )
+    ap_offer_panel.set_title(0, "ประเมินก่อนรับสินค้า · ควรรับเข้ามาไหม")
+    ap_offer_panel.add_class("ap-acc")
+    ap_offer_extra.add_class("ap-acc")
+    ap_offer_extra.add_class("ap-acc-sub")
+    ap_inner = W.VBox([ap_head, ap_grid, ap_photo_box, ap_offer_panel, ap_msg, ap_btns, ap_sql])
+
+    def ap_assess(_):
+        try:
+            result = intake_assessment.assess(
+                _DB, ap_cat.value, ap_price.value, ap_offer_qty.value, ap_offer_window.value,
+                ap_offer_keyword.value, ap_offer_cost.value, ap_offer_net.value,
+            )
+        except ValueError as ex:
+            ap_offer_result.value = f'<div class="ap-err" role="alert">{_e(ex)}</div>'
+            return
+        except Exception:
+            ap_offer_result.value = '<div class="ap-err" role="alert">ประเมินไม่ได้ในตอนนี้ กรุณาลองอีกครั้ง</div>'
+            return
+
+        n = len(result["peers"])
+        verdict = _e(result["verdict"])
+        months = ap_offer_window.value
+        summary = ""
+        details = f'พบรุ่นเทียบ {n:,} รุ่น'
+        if result["trial_qty"] is not None:
+            estimate = f'ล็อตทดลองตามยอดเทียบไม่เกิน <b>{result["trial_qty"]:,} ชิ้น</b> ใน {months} เดือน'
+            if result["months_at_low"] is not None:
+                estimate += f' · ถ้ารับตามที่เสนออาจใช้ราว {result["months_at_low"]:,.1f} เดือนที่อัตราเทียบแบบเผื่อความเสี่ยง'
+            summary = f'<p>เสนอ {ap_offer_qty.value:,} ชิ้น · {estimate}</p>'
+            details += (f' · รุ่นเทียบขายค่ากลาง {result["median"]:,.1f} ชิ้น/เดือน'
+                        f' · ใช้ {result["low"]:,.1f} ชิ้น/เดือนเผื่อความเสี่ยง')
+        else:
+            summary += f'<p>ต้องมีรุ่นเทียบอย่างน้อย {intake_assessment.MIN_PEERS} รุ่นจึงจะเสนอจำนวนทดลองได้</p>'
+        if result["investment"] is not None:
+            summary += (f'<p>ทุนตามจำนวนเสนอ ฿{result["investment"]:,.0f} · '
+                        f'ส่วนต่างขั้นต้นตามราคาที่กรอก {result["gross_margin"]:.1%}</p>')
+        method = ('เทียบหมวดย่อยเดียวกัน ราคาป้ายต่างไม่เกิน 30% และตรงคำค้นถ้าระบุ '
+                  'ใช้ยอดขายไม่รวมงาน Project เฉพาะเดือนที่มีสต็อกต้นเดือนอย่างน้อย 3 เดือนต่อรุ่น '
+                  'เทียบแบบเผื่อความเสี่ยงจากระดับยอดขายช่วง 25% ล่างของรุ่นที่ผ่านเกณฑ์')
+        if result["as_of"] is not None:
+            method += f' · ข้อมูล {no_to_ym(result["start"])} ถึง {no_to_ym(result["as_of"])}'
+        ap_offer_result.value = (
+            f'<div class="ppm"><div class="ppm-card" role="status"><h3>{verdict}</h3>{summary}'
+            + _more(f'<p>{_e(details)}</p><p>{_e(method)}</p>'
+                    '<p>ยอดจริงของรุ่นใหม่อาจต่างจากรุ่นเทียบ</p>', "ดูที่มาของคำแนะนำ") + '</div></div>'
+        )
+
+    ap_offer_run.on_click(ap_assess)
+    for field in (ap_cat, ap_price, ap_offer_qty, ap_offer_window, ap_offer_keyword, ap_offer_cost, ap_offer_net):
+        field.observe(lambda _: setattr(ap_offer_result, "value", ""), names="value")
     ap_inner.add_class("ppm-modal-inner")
     ap_inner.add_class("ap-inner")
-    add_modal = W.Box([ap_inner])
+    add_modal = W.Box([ap_inner, cat_inner])
     add_modal.add_class("ppm-modal")
     add_modal.add_class("ap-modal")
     add_modal.layout.display = "none"
 
     def ap_reset():
         ap_id.value = ap_name.value = ""
+        close_category_picker()
+        reset_category_search()
         ap_cat.value, ap_status.value, ap_price.value, ap_lead.value = "", "ACTIVE", 0, 3
+        ap_photo.value = {} if isinstance(ap_photo.value, dict) else ()
         ap_stock.value = ap_disp.value = ap_rep.value = 0
+        ap_offer_qty.value, ap_offer_window.value, ap_offer_keyword.value = 1, 3, ""
+        ap_offer_cost.value = ap_offer_net.value = 0
+        ap_offer_result.value = ""
+        ap_offer_panel.selected_index = None
+        ap_offer_extra.selected_index = None
         ap_msg.value = ""
 
     def open_add():
@@ -2735,8 +3143,14 @@ def app(db=None):
         add_modal.layout.display = "flex"
 
     def ap_submit(_=None):
+        if ap_photo_state["error"]:
+            ap_msg.value = '<div class="ap-err" role="alert">เปลี่ยนรูปหรือกดเอารูปออกก่อนบันทึก</div>'
+            return
+        staged, pid = None, None
         cal_m = (_DB.one("SELECT MAX(month_no) AS m FROM calendar") or {}).get("m") or m
         try:
+            if ap_photo_state["content"]:
+                staged = product_photos.stage(ap_id.value.strip().upper(), REAL, ap_photo_state["content"])
             pid = _crud.add_product(_DB, ap_id.value, ap_name.value, ap_cat.value, ap_status.value, ap_price.value,
                                     ap_lead.value, ap_blf.value, cal_m, ap_stock.value, ap_disp.value, ap_rep.value)
         except ValueError as ex:
@@ -2749,9 +3163,20 @@ def app(db=None):
                 pass
             ap_msg.value = f'<div class="ap-err" role="alert">บันทึกไม่สำเร็จ: {_e(ex)}</div>'
             return
+        finally:
+            if staged is not None and pid is None:
+                staged[0].unlink(missing_ok=True)
+        photo_message = ""
+        if staged is not None:
+            try:
+                product_photos.publish(staged)
+                photo_message = "บันทึกรูปในเครื่องแล้ว · "
+            except OSError:
+                staged[0].unlink(missing_ok=True)
+                photo_message = "เพิ่มสินค้าแล้ว แต่เก็บรูปลงเครื่องไม่สำเร็จ · "
         name = ap_name.value.strip()
         ap_reset()
-        ap_msg.value = (f'<div class="ap-ok" role="status">เพิ่ม {_e(pid)} · {_e(name)} แล้ว · '
+        ap_msg.value = (f'<div class="ap-ok" role="status">เพิ่ม {_e(pid)} · {_e(name)} แล้ว · {photo_message}'
                         'สินค้าจะขึ้นในรายการและได้คำแนะนำหลังคำนวณรอบถัดไป · กรอกตัวต่อไปได้เลย</div>')
     ap_save.on_click(ap_submit)
     ap_cancel.on_click(lambda _: setattr(add_modal.layout, "display", "none"))
@@ -2825,8 +3250,18 @@ def app(db=None):
     b_last.on_click(go_page(lambda p: 10 ** 9))   # refresh จะปรับให้เป็นหน้าสุดท้ายจริง
     b_add = W.HTML(value="")                     # ปุ่ม + เพิ่มสินค้า (ใส่ onclick หลังสร้างช่องลับ _BUS)
     b_add.add_class("ppm-add-box")
-    row_a = W.HBox([b_search, q, f_sort, f_view, b_add])
-    row_b = W.HBox(list(chips.values()) + [f_dec, f_cat, f_star, b_clear])
+    b_filters = W.ToggleButton(description="ตัวกรอง", tooltip="เปิดหรือปิดตัวกรองเพิ่มเติม")
+    b_filters.add_class("ppm-pill")
+    row_a = W.HBox([b_search, q, b_filters, f_sort, f_view, b_add])
+    row_a.add_class("ppm-product-toolbar")
+    row_b = W.HBox([f_cat, f_dec, f_star, *chips.values(), b_clear])
+    row_b.add_class("ppm-product-filters")
+    row_b.layout.display = "none"
+
+    def show_product_filters(change):
+        row_b.layout.display = "flex" if change["new"] else "none"
+
+    b_filters.observe(show_product_filters, names="value")
     row_pg = W.HBox([b_first, b_prev, pg_info, b_next, b_last])
     row_pg.add_class("ppm-pager")
     for r in (row_a, row_b, row_pg):
@@ -2846,7 +3281,10 @@ def app(db=None):
 
     def do_undo():
         if add_modal.layout.display != "none":
-            add_modal.layout.display = "none"
+            if cat_inner.layout.display != "none":
+                close_category_picker()
+            else:
+                add_modal.layout.display = "none"
             return
         if modal.layout.display != "none":
             modal.layout.display = "none"
@@ -2923,6 +3361,16 @@ def app(db=None):
             open_add()
         elif msg == "addclose":
             add_modal.layout.display = "none"
+        elif add_modal.layout.display != "none" and cat_inner.layout.display != "none" and msg.startswith("catgroup:"):
+            index = msg.removeprefix("catgroup:")
+            if index.isascii() and index.isdecimal() and len(index) < 6 and int(index) < len(cat_groups):
+                cat_state["group"] = cat_groups[int(index)]
+                filter_categories()
+        elif add_modal.layout.display != "none" and cat_inner.layout.display != "none" and msg.startswith("catpick:"):
+            code = msg.removeprefix("catpick:")
+            if code in cat_state["choices"]:
+                ap_cat.value = code
+                close_category_picker()
         elif msg.startswith("status:") and cur_pid["pid"] and modal.layout.display != "none":
             from modules.crud import update_product_status
             from modules.textlog import log
@@ -3192,7 +3640,8 @@ def app(db=None):
         f'<button class="ppm-ctrl-b ppm-lang" title="เปลี่ยนภาษา / Language" onclick="{ui_js}.lang(this)">{globe}<span>EN</span></button>'
         f'<button class="ppm-ctrl-b ppm-mode" title="โหมดมืด / สว่าง" onclick="{ui_js}.mode(this)">{moon}<span>Dark</span></button>'
         f'<img src="x:" alt="" style="display:none" onerror="{ui_js}.restore(this)">'
-        f'<img src="x:" alt="" style="display:none" onerror="{_e(_RIPPLE_JS)}"></div>'))
+        f'<img src="x:" alt="" style="display:none" onerror="{_e(_RIPPLE_JS)}">'
+        f'<img src="x:" alt="" style="display:none" onerror="{_e(_MOTION_JS)}"></div>'))
     ctrl.add_class("ppm-ctrl-box")
     rail = W.VBox(logo_w + list(navs.values()) + [ctrl])
     rail.add_class("ppm-rail")

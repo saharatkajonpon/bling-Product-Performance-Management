@@ -8,3 +8,4 @@ xlrd
 notebook
 ipywidgets>=8
 openpyxl
+Pillow
