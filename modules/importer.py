@@ -135,7 +135,7 @@ def import_folder(db, folder=None, replace=True):
 # ---------------- เก็บเฉพาะสินค้า 3 สถานะ (Boss สั่ง 30 พ.ย. 2569) ----------------
 # ACTIVE / Discontinued / Clearance เท่านั้น · JYSK, ORDER (สั่งผลิตตามออเดอร์) และสถานะอื่นไม่อยู่ในขอบเขตโปรเจกต์
 CORE_STATUSES = ("ACTIVE", "DISCONTINUED", "CLEARANCE")
-PRODUCT_CHILD_TABLES = ["team_feedback", "promo_price", "product_cost", "product_action", "product_health",
+PRODUCT_CHILD_TABLES = ["group_product_action", "team_feedback", "promo_price", "product_cost", "product_action", "product_health",
                         "repeat_order", "display_branch", "stock_now", "stock_month", "sales_branch_month",
                         "sales_month", "calc_class", "calc_dcf", "calc_price_now", "calc_margin", "calc_fit",
                         "calc_score", "calc_peer", "calc_base", "calc_life", "calc_month"]

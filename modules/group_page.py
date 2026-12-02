@@ -1,0 +1,309 @@
+"""หน้ากลุ่มสินค้า (ขายดี / ยอดตก / ขายน้อย / ของค้าง) ใต้เมนูภาพรวม
+
+INSIGHT      = สิ่งที่ตัวเลขของกลุ่มกำลังบอก + Recommended (ข้อสรุปที่ควรทำ)
+ACTION PLAN  = งานที่ระบบสรุปจากผล SQL 15_actions (product_action) นับรุ่นต่องาน + งานที่ทีมเพิ่มเอง
+ตารางสินค้า  = ทุกรุ่นในกลุ่ม เรียงตามความสำคัญ · ACTION / NOTE รายตัว บันทึกในตาราง group_product_action
+"""
+import datetime
+import math
+
+VAT = 1.07
+PAGE = 20
+GROUP_KEY = {"ดัน": "good", "จับตา": "watch", "หยุด": "low", "เคลียร์": "clear"}
+CUSTOM = "c"            # task_key ที่ขึ้นต้นด้วย c = งานที่ทีมเพิ่มเอง (เก็บใน overview_action_plan)
+
+# งานจาก product_action → ข้อความใน Action Plan (ขึ้นต้นของ action_text, ข้อความ, หน่วยนับ)
+ACTION_LABEL = [
+    ("สั่งเพิ่ม", "สั่งเติมรุ่นที่ของไม่พอขาย"),
+    ("ระบายด้วยการลองลดราคา", "ลองลดราคา (ยังไม่เคยลดเกิน 20%)"),
+    ("ระบายด้วยการลดราคา", "ลดราคาระบาย (เคยลดแล้วขายได้มากขึ้น)"),
+    ("ระบายด้วยการจัดชุด", "จัดชุด หรือย้ายไปโชว์สาขาอื่น (ลดราคาแล้วยอดไม่เพิ่ม)"),
+    ("หาสาเหตุก่อน", "หาสาเหตุที่ยอดตกก่อน ถ้าอีก 1 เดือนยอดยังไม่ขึ้น ค่อยทำโปรระบาย"),
+    ("หยุดสั่ง", "หยุดสั่ง และทบทวน Repeat ที่ยังไม่เข้า"),
+    ("ลด Repeat", "ลดจำนวน Repeat ที่สั่งไว้ (ของรอเข้าเกินยอดขาย)"),
+    ("ย้ายตัวโชว์", "ย้ายตัวโชว์ไปสาขาที่ขายได้ดีกว่า"),
+    ("เก็บตัวโชว์", "เก็บตัวโชว์กลับคลัง ลดพื้นที่โชว์"),
+    ("เทียบส่วนลดจริง", "เทียบส่วนลดจริงกับรุ่นที่คล้ายกัน"),
+    ("แจ้งจัดซื้อ", "แจ้งจัดซื้อก่อนรับงานใหม่"),
+]
+# ลำดับความสำคัญในตารางสินค้า
+ORDER = {"ดัน": "h.normal_baht DESC", "จับตา": "h.drop3_pct DESC",
+         "หยุด": "h.stock_qty * p.price DESC", "เคลียร์": "h.stock_qty * p.price DESC"}
+ORDER_NOTE = {"ดัน": "เรียงตามยอดขายต่อเดือน", "จับตา": "เรียงตามยอดที่ตกมากสุด",
+              "หยุด": "เรียงตามมูลค่าของในคลัง", "เคลียร์": "เรียงตามเงินจม (มูลค่าของในคลัง)"}
+
+TABLE_SQL = """CREATE TABLE IF NOT EXISTS group_product_action (
+    group_key   VARCHAR(16)   NOT NULL,
+    product_id  VARCHAR(20)   NOT NULL,
+    action_text VARCHAR(500)  NOT NULL DEFAULT '',
+    note        VARCHAR(2000) NOT NULL DEFAULT '',
+    updated_at  VARCHAR(19),
+    PRIMARY KEY (group_key, product_id),
+    CONSTRAINT fk_gpa_product FOREIGN KEY (product_id) REFERENCES product(product_id)
+)"""
+PLAN_SQL = """CREATE TABLE IF NOT EXISTS overview_action_plan (
+    group_key VARCHAR(16) NOT NULL,
+    task_key VARCHAR(24) NOT NULL,
+    note VARCHAR(2000) NOT NULL,
+    is_done INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (group_key, task_key)
+)"""
+
+
+def ensure_tables(db):
+    for name, sql in (("overview_action_plan", PLAN_SQL), ("group_product_action", TABLE_SQL)):
+        if not db.table_exists(name):
+            db.execute(sql)
+    db.conn.commit()
+
+
+def label_of(text):
+    """ข้อความงานของระบบ → ข้อความสั้นที่ใช้ใน Action Plan"""
+    t = str(text or "")
+    for key, lab in ACTION_LABEL:
+        if t.startswith(key):
+            return lab
+    return t.split(" (")[0].split(" · ")[0].strip()
+
+
+def _has_cost(db):
+    return bool(db.table_exists("product_cost")
+                and (db.one("SELECT COUNT(*) AS n FROM product_cost WHERE coi > 0") or {}).get("n"))
+
+
+def _base(scope):
+    return ("FROM product_health h JOIN product p ON p.product_id = h.product_id "
+            "LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
+            "WHERE h.as_of_month_no = ? AND " + scope)
+
+
+def stats(db, m, scope):
+    rows = db.query("SELECT h.decision, COUNT(*) AS n, SUM(h.normal_baht) AS sales, SUM(h.stock_qty) AS stock, "
+                    "SUM(h.stock_qty * p.price) AS val, AVG(h.drop3_pct) AS drop3, AVG(h.cover_month) AS cover, "
+                    "SUM(CASE WHEN h.cover_month < h.should_have_month THEN 1 ELSE 0 END) AS low, "
+                    "SUM(CASE WHEN h.stock_qty <= 0 THEN 1 ELSE 0 END) AS out_n, "
+                    "SUM(CASE WHEN h.stock_qty > 0 THEN 1 ELSE 0 END) AS has_stock, "
+                    "SUM(CASE WHEN h.repeat_qty > 0 THEN 1 ELSE 0 END) AS rep_n, SUM(h.repeat_qty) AS rep_q "
+                    + _base(scope) + " AND h.decision IN ('ดัน','จับตา','หยุด','เคลียร์') GROUP BY h.decision", (m,))
+    return {r["decision"]: {k: (v or 0) for k, v in r.items()} for r in rows}
+
+
+def trend(db, m, d, scope, months=12):
+    """ยอดขาย (ไม่รวม VAT) · กำไรขั้นต้น · สต็อกต้นเดือน รวมทั้งกลุ่ม ย้อนหลัง 12 เดือน"""
+    cost = _has_cost(db)
+    ids = "SELECT h.product_id " + _base(scope) + " AND h.decision = ?"
+    lo = m - months + 1
+    sales = db.query("SELECT s.month_no, SUM(s.sales_baht) AS baht, "
+                     + ("SUM(s.qty * COALESCE(pc.coi, 0)) AS cogs, SUM(CASE WHEN pc.coi > 0 THEN s.sales_baht ELSE 0 END) AS baht_c "
+                        if cost else "0 AS cogs, 0 AS baht_c ")
+                     + "FROM sales_month s " + ("LEFT JOIN product_cost pc ON pc.product_id = s.product_id " if cost else "")
+                     + "WHERE s.month_no BETWEEN ? AND ? AND s.product_id IN (" + ids + ") GROUP BY s.month_no",
+                     (lo, m, m, d))
+    stock = db.query("SELECT st.month_no, SUM(st.stock_begin) AS q FROM stock_month st "
+                     "WHERE st.month_no BETWEEN ? AND ? AND st.product_id IN (" + ids + ") GROUP BY st.month_no",
+                     (lo, m, m, d))
+    cal = {r["month_no"]: r["ym"] for r in db.query("SELECT month_no, ym FROM calendar WHERE month_no BETWEEN ? AND ?", (lo, m))}
+    s = {r["month_no"]: r for r in sales}
+    q = {r["month_no"]: float(r["q"] or 0) for r in stock}
+    out = []
+    for no in range(lo, m + 1):
+        r = s.get(no) or {}
+        baht = float(r.get("baht") or 0) / VAT
+        profit = (float(r.get("baht_c") or 0) / VAT - float(r.get("cogs") or 0)) if cost else None
+        out.append({"ym": cal.get(no, str(no)), "sales": baht, "profit": profit, "stock": q.get(no)})
+    return out, cost
+
+
+def insight(db, m, d, scope):
+    """คืน (จำนวนรุ่น, ประโยค insight, ประโยค Recommended)"""
+    st = stats(db, m, scope)
+    g = st.get(d, {})
+    f = lambda k: float(g.get(k) or 0)  # noqa: E731
+    all_sales = sum(float(x["sales"]) for x in st.values()) or 1
+    all_val = sum(float(x["val"]) for x in st.values()) or 1
+    all_n = sum(int(x["n"]) for x in st.values()) or 1
+    n = int(f("n"))
+    sales_pct = 100 * f("sales") / all_sales
+    val_pct = 100 * f("val") / all_val
+    n_pct = 100 * n / all_n
+    tr, _ = trend(db, m, d, scope, 6)
+    last3 = sum(x["sales"] for x in tr[-3:])
+    prev3 = sum(x["sales"] for x in tr[:3])
+    chg = (100 * (last3 / prev3 - 1)) if prev3 else None
+    chg_txt = (f"ยอดขาย 3 เดือนล่าสุด{'เพิ่มขึ้น' if chg >= 0 else 'ลดลง'} <b>{abs(chg):.0f}%</b> เทียบ 3 เดือนก่อนหน้า"
+               if chg is not None else "")
+    if d == "ดัน":
+        facts = [f"กลุ่มนี้มี <b>{n:,} รุ่น</b> ({n_pct:.0f}% ของสินค้าที่ต้องดูแล) แต่ทำยอดขายได้ <b>{sales_pct:.0f}%</b> "
+                 f"ของยอดขายต่อเดือนทั้งหมด ({_money(f('sales'))}/เดือน) เป็นกลุ่มที่สร้างรายได้หลัก",
+                 f"<b>{int(f('low')):,} รุ่น</b> มีของต่ำกว่าระดับที่ควรมี และ <b>{int(f('out_n')):,} รุ่น</b> ของหมดแล้ว "
+                 "ถ้าไม่เติมจะเสียยอดขายทันที", chg_txt]
+        rec = (f"เติมของเฉพาะ {int(f('low')):,} รุ่นที่ต่ำกว่าระดับที่ควรมี โดยเริ่มจากรุ่นที่ยอดขายสูงสุด "
+               "ไม่ต้องลดราคา และไม่ต้องสั่งเพิ่มทั้งกลุ่ม")
+    elif d == "จับตา":
+        facts = [f"กลุ่มนี้มี <b>{n:,} รุ่น</b> ยอด 3 เดือนล่าสุดต่ำกว่ายอดปกติเฉลี่ย <b>{f('drop3'):.0f}%</b> "
+                 "เป็นสัญญาณว่ายอดเริ่มตกผิดปกติ",
+                 f"ยังทำยอดขาย <b>{sales_pct:.0f}%</b> ของทั้งหมด และมีของในคลัง {_n(f('stock'))} ชิ้น "
+                 f"(มูลค่า {_money(f('val'))} = {val_pct:.0f}% ของคลัง) ถ้ายอดตกต่อ ของจะกลายเป็นของค้าง",
+                 f"<b>{int(f('rep_n')):,} รุ่น</b> ยังมี Repeat รอเข้ารวม {_n(f('rep_q'))} ชิ้น" if f("rep_n") else "", chg_txt]
+        rec = ("หาสาเหตุที่ยอดตกก่อนตัดสินใจ (ของขาด ตัวโชว์ ราคา หรือคู่แข่ง) "
+               "ชะลอ Repeat ที่ยังไม่เข้า และถ้าอีก 1 เดือนยอดยังไม่ขึ้น ค่อยทำโปรระบาย")
+    elif d == "หยุด":
+        facts = [f"กลุ่มนี้มี <b>{n:,} รุ่น</b> แต่ทำยอดขายรวมแค่ <b>{sales_pct:.1f}%</b> ({_money(f('sales'))}/เดือน)",
+                 f"ยังมีของค้างใน <b>{int(f('has_stock')):,} รุ่น</b> รวม {_n(f('stock'))} ชิ้น ({_money(f('val'))})",
+                 f"<b>{int(f('rep_n')):,} รุ่น</b> ยังมี Repeat รอเข้า {_n(f('rep_q'))} ชิ้น ทั้งที่ขายไม่ออก" if f("rep_n") else "",
+                 chg_txt]
+        rec = "หยุดสั่งเพิ่มทุกรุ่นในกลุ่มนี้ ทบทวน Repeat ที่ยังไม่เข้า แล้วค่อยระบายของที่เหลือ หรือแทนด้วยรุ่นที่ขายดีกว่า"
+    else:
+        facts = [f"กลุ่มนี้มี <b>{n:,} รุ่น</b> ของในคลัง <b>{_n(f('stock'))} ชิ้น</b> มูลค่า <b>{_money(f('val'))}</b> "
+                 f"= {val_pct:.0f}% ของมูลค่าคลังทั้งหมด แต่ทำยอดขายแค่ {sales_pct:.0f}%",
+                 f"ของพอขายเฉลี่ย <b>{f('cover'):.0f} เดือน</b> นานเกินกว่าที่ควรถือไว้มาก เงินจมอยู่ในสต็อก", chg_txt]
+        top = db.query("SELECT h.stock_qty * p.price AS v " + _base(scope) + " AND h.decision = ? ORDER BY v DESC LIMIT 20",
+                       (m, d))
+        top_pct = 100 * sum(float(r["v"] or 0) for r in top) / (f("val") or 1)
+        rec = (f"ระบายจากรุ่นที่เงินจมมากที่สุดก่อน 20 รุ่นแรกคิดเป็น {top_pct:.0f}% ของมูลค่าของค้างทั้งกลุ่ม "
+               "เลือกวิธีตามประวัติราคา และหยุดสั่งเพิ่มรุ่นในกลุ่มนี้")
+    return n, [x for x in facts if x], rec
+
+
+def plan_items(db, m, d, scope):
+    """งานที่ระบบสรุปจาก product_action: [(ข้อความ, จำนวนรุ่น)] เรียงจากงานที่มีรุ่นมากที่สุด"""
+    rows = db.query("SELECT a.action_text, a.product_id FROM product_action a "
+                    "JOIN product_health h ON h.product_id = a.product_id AND h.as_of_month_no = a.as_of_month_no "
+                    "JOIN product p ON p.product_id = a.product_id LEFT JOIN stock_now sn ON sn.product_id = a.product_id "
+                    "WHERE a.as_of_month_no = ? AND h.decision = ? AND " + scope, (m, d))
+    cnt = {}
+    for r in rows:
+        cnt.setdefault(label_of(r["action_text"]), set()).add(r["product_id"])
+    return sorted(((k, len(v)) for k, v in cnt.items()), key=lambda x: -x[1])
+
+
+def custom_items(db, d):
+    if not db.table_exists("overview_action_plan"):
+        return []
+    return db.query("SELECT task_key, note FROM overview_action_plan WHERE group_key = ? AND task_key LIKE ? "
+                    "ORDER BY task_key", (GROUP_KEY[d], CUSTOM + "%"))
+
+
+def add_custom(db, d, text):
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("พิมพ์งานที่จะเพิ่มก่อน")
+    if len(text) > 300:
+        raise ValueError("ข้อความยาวเกิน 300 ตัวอักษร")
+    ensure_tables(db)
+    key = CUSTOM + datetime.datetime.now().strftime("%Y%m%d%H%M%S%f")[:20]
+    db.execute("INSERT INTO overview_action_plan (group_key, task_key, note, is_done) VALUES (?, ?, ?, 0)",
+               (GROUP_KEY[d], key, text))
+    db.conn.commit()
+    return key
+
+
+def delete_custom(db, d, key):
+    db.execute("DELETE FROM overview_action_plan WHERE group_key = ? AND task_key = ?", (GROUP_KEY[d], key))
+    db.conn.commit()
+
+
+def products(db, m, d, scope, page=0):
+    """รุ่นในกลุ่มทีละหน้า พร้อม ACTION / NOTE ที่บันทึกไว้ และงานที่ระบบแนะนำ"""
+    total = db.one("SELECT COUNT(*) AS n " + _base(scope) + " AND h.decision = ?", (m, d))["n"]
+    rows = db.query("SELECT h.product_id, p.product_name, p.status, h.normal_baht, h.drop3_pct, h.stock_qty, "
+                    "h.stock_qty * p.price AS val, h.cover_month " + _base(scope) + " AND h.decision = ? "
+                    "ORDER BY " + ORDER[d] + ", h.product_id LIMIT ? OFFSET ?", (m, d, PAGE, page * PAGE))
+    ids = [r["product_id"] for r in rows]
+    saved, sys_act = {}, {}
+    if ids:
+        ph = ",".join("?" * len(ids))
+        if db.table_exists("group_product_action"):
+            saved = {r["product_id"]: r for r in db.query(
+                f"SELECT product_id, action_text, note FROM group_product_action WHERE group_key = ? AND product_id IN ({ph})",
+                [GROUP_KEY[d]] + ids)}
+        for r in db.query(f"SELECT product_id, action_text FROM product_action WHERE as_of_month_no = ? "
+                          f"AND product_id IN ({ph}) ORDER BY priority_no", [m] + ids):
+            sys_act.setdefault(r["product_id"], label_of(r["action_text"]))
+    for r in rows:
+        s = saved.get(r["product_id"]) or {}
+        r["action"], r["note"] = s.get("action_text", ""), s.get("note", "")
+        r["suggest"] = sys_act.get(r["product_id"], "")
+        if d == "ดัน":
+            r["metric"] = f"{_money(r['normal_baht'])}/เดือน"
+        elif d == "จับตา":
+            r["metric"] = f"ยอดตก {float(r['drop3_pct'] or 0):.0f}%"
+        else:
+            r["metric"] = f"{_n(r['stock_qty'])} ชิ้น · {_money(r['val'])}"
+    return rows, total, max(1, math.ceil(total / PAGE))
+
+
+def save_products(db, d, edits):
+    """edits = [(product_id, action, note)] · ว่างทั้งคู่ = ลบแถว"""
+    ensure_tables(db)
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    g = GROUP_KEY[d]
+    up = []
+    for pid, action, note in edits:
+        action, note = (action or "").strip(), (note or "").strip()
+        if len(action) > 500 or len(note) > 2000:
+            raise ValueError(f"{pid}: ACTION ไม่เกิน 500 ตัวอักษร · NOTE ไม่เกิน 2,000 ตัวอักษร")
+        if action or note:
+            up.append((g, pid, action, note, now))
+        else:
+            db.execute("DELETE FROM group_product_action WHERE group_key = ? AND product_id = ?", (g, pid))
+    if up:
+        db.upsert("group_product_action", ["group_key", "product_id", "action_text", "note", "updated_at"],
+                  up, ["group_key", "product_id"])
+    db.conn.commit()
+    return len(up)
+
+
+def chart_svg(points, has_cost):
+    """กราฟเส้น 3 เส้น: ยอดขาย · กำไร (แกนซ้าย บาท) และสต็อก (แกนขวา ชิ้น · เส้นประ)"""
+    W, H, L, R, T, B = 560, 230, 56, 52, 16, 34
+    n = len(points)
+    if not n:
+        return '<div class="muted">ไม่มีข้อมูลรายเดือน</div>'
+    money = [p["sales"] for p in points] + [p["profit"] or 0 for p in points if has_cost]
+    mmax = max(money + [1]) * 1.1
+    mmin = min(money + [0])
+    qmax = max([p["stock"] or 0 for p in points] + [1]) * 1.1
+    x = lambda i: L + (W - L - R) * (i / max(1, n - 1))  # noqa: E731
+    ym_ = lambda v: T + (H - T - B) * (1 - (v - mmin) / ((mmax - mmin) or 1))  # noqa: E731
+    yq = lambda v: T + (H - T - B) * (1 - v / qmax)  # noqa: E731
+    out = [f'<svg class="gp-chart" viewBox="0 0 {W} {H}" role="img" aria-label="กราฟยอดขาย กำไร และสต็อกรายเดือน">']
+    for k in range(5):
+        v = mmin + (mmax - mmin) * k / 4
+        y = ym_(v)
+        out.append(f'<line x1="{L}" x2="{W - R}" y1="{y:.1f}" y2="{y:.1f}" class="gp-gl"/>'
+                   f'<text x="{L - 6}" y="{y + 4:.1f}" text-anchor="end" class="gp-ax">{_short(v)}</text>'
+                   f'<text x="{W - R + 6}" y="{yq(qmax * k / 4) + 4:.1f}" class="gp-ax">{_n(qmax * k / 4)}</text>')
+    for i, p in enumerate(points):
+        if i % 2 == 0 or i == n - 1:
+            out.append(f'<text x="{x(i):.1f}" y="{H - 10}" text-anchor="middle" class="gp-ax">{p["ym"][2:]}</text>')
+
+    def line(vals, cls, fy):
+        pts = " ".join(f"{x(i):.1f},{fy(v):.1f}" for i, v in enumerate(vals) if v is not None)
+        dots = "".join(f'<circle cx="{x(i):.1f}" cy="{fy(v):.1f}" r="2.6" class="{cls}-dot"/>'
+                       for i, v in enumerate(vals) if v is not None)
+        return f'<polyline points="{pts}" class="{cls}"/>{dots}'
+    out.append(line([p["sales"] for p in points], "gp-sales", ym_))
+    if has_cost:
+        out.append(line([p["profit"] for p in points], "gp-profit", ym_))
+    out.append(line([p["stock"] for p in points], "gp-stock", yq))
+    out.append("</svg>")
+    legend = ('<div class="gp-legend"><span><i class="gp-k gp-k-sales"></i>ยอดขาย (บาท ไม่รวม VAT)</span>'
+              + ('<span><i class="gp-k gp-k-profit"></i>กำไรขั้นต้น (บาท)</span>' if has_cost else "")
+              + '<span><i class="gp-k gp-k-stock"></i>สต็อกต้นเดือน (ชิ้น · แกนขวา)</span></div>')
+    note = "" if has_cost else '<div class="muted small">ไม่มีข้อมูลต้นทุนในฐานนี้ จึงยังแสดงเส้นกำไรไม่ได้</div>'
+    return "".join(out) + legend + note
+
+
+def _n(v):
+    return f"{float(v or 0):,.0f}"
+
+
+def _money(v):
+    v = float(v or 0)
+    return f"฿{v / 1e6:,.1f} ล้าน" if abs(v) >= 1e6 else f"฿{v:,.0f}"
+
+
+def _short(v):
+    v = float(v or 0)
+    return f"{v / 1e6:.1f}M" if abs(v) >= 1e6 else (f"{v / 1e3:.0f}K" if abs(v) >= 1e3 else f"{v:.0f}")

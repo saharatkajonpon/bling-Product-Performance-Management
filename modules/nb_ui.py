@@ -650,44 +650,6 @@ OVERVIEW_PLANS = {
                 ("review", "วัดยอดระบายและสต็อกที่เหลือหลังทำ"))),
 }
 
-def _plan_insight(db, m, d):
-    """บทวิเคราะห์ของกลุ่ม (ฝั่ง Insight ในป๊อปอัปแผนงาน) · คิดจาก product_health เดือนล่าสุด"""
-    base = ("FROM product_health h JOIN product p ON p.product_id = h.product_id "
-            "LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
-            "WHERE h.as_of_month_no = ? AND " + SCOPE_SQL)
-    rows = db.query("SELECT h.decision, COUNT(*) AS n, SUM(h.normal_baht) AS sales, SUM(h.stock_qty) AS stock, "
-                    "SUM(h.stock_qty * p.price) AS val, AVG(h.drop3_pct) AS drop3, AVG(h.cover_month) AS cover, "
-                    "SUM(CASE WHEN h.cover_month < h.should_have_month THEN 1 ELSE 0 END) AS low, "
-                    "SUM(CASE WHEN h.stock_qty > 0 THEN 1 ELSE 0 END) AS has_stock "
-                    + base + " AND h.decision IN ('ดัน','จับตา','หยุด','เคลียร์') GROUP BY h.decision", (m,))
-    by = {r["decision"]: r for r in rows}
-    g = by.get(d) or {}
-    f = lambda k: float(g.get(k) or 0)  # noqa: E731
-    all_sales = sum(float(r["sales"] or 0) for r in rows) or 1
-    all_val = sum(float(r["val"] or 0) for r in rows) or 1
-    money = lambda v: f"฿{v / 1e6:,.1f} ล้าน" if v >= 1e6 else f"฿{v:,.0f}"  # noqa: E731
-    share = f"ทำยอดขาย <b>{100 * f('sales') / all_sales:.0f}%</b> ของยอดขายต่อเดือนทั้งหมด ({money(f('sales'))}/เดือน)"
-    stock = (f"ของในคลัง <b>{_n(f('stock'))} ชิ้น</b> มูลค่า {money(f('val'))} "
-             f"= {100 * f('val') / all_val:.0f}% ของมูลค่าคลังทั้งหมด")
-    if d == "ดัน":
-        facts = [share, f"<b>{int(f('low')):,} รุ่น</b> ของในคลังต่ำกว่าระดับที่ควรมี เสี่ยงของขาด"]
-        top, top_lab = "h.normal_baht DESC", "ขายดีสุด"
-    elif d == "จับตา":
-        facts = [f"ยอด 3 เดือนล่าสุดต่ำกว่ายอดปกติเฉลี่ย <b>{f('drop3'):.0f}%</b>", share, stock]
-        top, top_lab = "h.drop3_pct DESC", "ยอดตกมากสุด"
-    elif d == "หยุด":
-        facts = [share, f"ยังมีของค้างใน <b>{int(f('has_stock')):,} รุ่น</b> รวม {_n(f('stock'))} ชิ้น ({money(f('val'))})"]
-        top, top_lab = "h.stock_qty * p.price DESC", "ของในคลังมากสุด"
-    else:
-        facts = [stock, f"ของพอขายเฉลี่ย <b>{f('cover'):.0f} เดือน</b>", share]
-        top, top_lab = "h.stock_qty * p.price DESC", "เงินจมมากสุด"
-    tops = db.query("SELECT p.product_name " + base + " AND h.decision = ? ORDER BY " + top + " LIMIT 3", (m, d))
-    top_html = "".join(f"<li>{_e(str(t['product_name'])[:42])}</li>" for t in tops)
-    return (f'<p class="ov-pi-n"><b>{int(f("n")):,} รุ่น</b></p><ul class="ov-pi">'
-            + "".join(f"<li>{x}</li>" for x in facts) + "</ul>"
-            + (f'<div class="muted small">{top_lab}</div><ol class="ov-pi-top">{top_html}</ol>' if top_html else ""))
-
-
 def _dl(d):
     """ชื่อคำแนะนำที่แสดงบนจอ"""
     return DEC_LABEL.get(d, d)
@@ -1752,6 +1714,52 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .ov-arc-remainder{cursor:default}
 .ov-plan{padding:24px;box-sizing:border-box;background:var(--pearl-card);border:1px solid var(--pearl-line);border-radius:18px;box-shadow:var(--pearl-shadow)}
 .ov-plan-row,.ov-plan-row>*{overflow:visible !important}
+/* หน้ากลุ่มสินค้า (Boss: INSIGHT + Recommended + กราฟ | Action Plan + ตาราง ACTION / NOTE) */
+.gp-grid{display:grid !important;grid-template-columns:minmax(300px,2fr) minmax(0,3fr);gap:18px;align-items:start;width:100%}
+.gp-col{gap:18px;min-width:0;overflow:visible !important}
+.gp-card{background:var(--pearl-card);border:1px solid var(--pearl-line);border-radius:18px;padding:20px 22px;box-shadow:var(--pearl-shadow);box-sizing:border-box;overflow:visible !important}
+.gp-h{margin:0 0 2px !important;font-size:18px;letter-spacing:.02em;color:var(--pearl-ink)}
+.gp-ins{border-top:4px solid var(--plan-color)}
+.gp-facts{margin:14px 0;padding-left:18px;line-height:1.65;color:var(--pearl-ink)}
+.gp-facts li{margin-bottom:8px}
+.gp-rec{background:var(--pearl-inset);border:1px solid var(--pearl-line);border-left:4px solid var(--plan-color);border-radius:12px;padding:12px 14px}
+.gp-rec b{display:block;font-size:13px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
+.gp-rec p{margin:0;line-height:1.6}
+.gp-chart{width:100%;height:auto;margin-top:8px}
+.gp-chart .gp-gl{stroke:var(--pearl-line);stroke-width:1}
+.gp-ax{font-size:10px;fill:var(--pearl-muted)}
+.gp-sales,.gp-profit,.gp-stock{fill:none;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
+.gp-sales{stroke:#2563EB}.gp-sales-dot{fill:#2563EB}
+.gp-profit{stroke:#16A34A}.gp-profit-dot{fill:#16A34A}
+.gp-stock{stroke:#F59E0B;stroke-dasharray:5 4}.gp-stock-dot{fill:#F59E0B}
+.gp-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--pearl-muted);margin-top:6px}
+.gp-k{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.gp-k-sales{background:#2563EB}.gp-k-profit{background:#16A34A}.gp-k-stock{background:#F59E0B}
+.gp-items{gap:8px;margin:12px 0;overflow:visible !important}
+.gp-item{display:flex;align-items:center;gap:12px;padding:11px 14px;border:1px solid var(--pearl-line);border-radius:12px;background:var(--pearl-inset)}
+.gp-no{flex:none;width:24px;height:24px;border-radius:50%;background:var(--pearl-card);border:1px solid var(--pearl-line);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.gp-txt{flex:1;line-height:1.45}
+.gp-cnt{flex:none;font-size:12px;color:var(--pearl-muted);white-space:nowrap}
+.gp-own{border-style:dashed}
+.gp-own-row{align-items:center;gap:6px;overflow:visible !important}
+.gp-own-row>.widget-html{flex:1}
+.gp-del.jupyter-button,.gp-del{background:transparent !important;border:1px solid var(--pearl-line) !important;border-radius:999px !important;color:#B91C1C !important;height:30px !important}
+.gp-add-row{gap:8px;align-items:center;overflow:visible !important}
+.gp-tr{display:grid !important;grid-template-columns:minmax(200px,2.2fr) 100px minmax(150px,1.6fr) minmax(120px,1.3fr);gap:10px;align-items:center;
+ padding:10px 2px;border-bottom:1px solid var(--pearl-line);overflow:visible !important}
+.gp-tr>*{min-width:0;overflow:visible !important}
+.gp-th{font-size:12px;font-weight:600;color:var(--pearl-muted);letter-spacing:.04em;margin-top:12px;border-bottom:2px solid var(--pearl-line)}
+.gp-rows{overflow:visible !important}
+.gp-prod{display:flex;align-items:center;gap:10px;cursor:pointer}
+.gp-prod:hover b{text-decoration:underline}
+.gp-st{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:600;background:#E4E3DF;color:#3F3F3F}
+.gp-st-active{background:#DCFCE7;color:#166534}.gp-st-discontinued{background:#F3F4F6;color:#4B5563}.gp-st-clearance{background:#FEF3C7;color:#92400E}
+.gp-tr .widget-combobox input,.gp-tr .widget-text input{width:100%}
+.gp-foot{gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap;overflow:visible !important}
+.gp-foot>.widget-html:nth-child(2){flex:1}
+.gp-ok{color:#15803D;font-size:13px}.gp-err{color:#B91C1C;font-size:13px}
+.gp-page{gap:14px}
+@media (max-width:1100px){.gp-grid{grid-template-columns:1fr}}
 .ppm-rail .ppm-subnav-box{gap:2px;margin:4px 0 8px 18px;padding-left:10px;border-left:2px solid var(--pearl-line)}
 .ppm-rail .ppm-subnav.jupyter-button,.ppm-rail .ppm-subnav{height:30px !important;width:auto !important;font-size:13px !important;
  background:transparent !important;color:var(--pearl-muted) !important;border-radius:8px !important;justify-content:flex-start !important;
@@ -3289,94 +3297,179 @@ def app(db=None):
                    '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" '
                    'stroke-linecap="round"><path d="M9 3.5v11M3.5 9h11"/></svg><span>เพิ่มสินค้า</span></button>')
 
-    plan_title = W.HTML()
-    plan_title.add_class("ov-plan-head")
-    plan_body = W.Box()
-    plan_body.add_class("ov-plan-grid")
-    plan_result = W.HTML()
-    plan_save = pill("บันทึกแผนงาน", "dark")
-    plan_close = pill("← กลับภาพรวม")
-    plan_footer = W.HBox([plan_save, plan_close, plan_result])
-    plan_footer.add_class("ov-plan-footer")
-    # Boss: กดกลุ่มแล้วเปิดเป็นหน้าใหม่ (ไม่ใช่ป๊อปอัป) และมีเมนูย่อยใต้ "ภาพรวม"
-    plan_dialog = W.VBox([plan_title, plan_body, plan_footer])
-    plan_dialog.add_class("ov-plan")
-    pages["grp"], render["grp"] = plan_dialog, (lambda: None)
-    plan_fields = {}
-    plan_state = {"group": None, "original": {}, "dec": None}
+    # Boss: กดกลุ่มแล้วเปิดหน้าย่อยใต้ "ภาพรวม" (ไม่ใช่ป๊อปอัป)
+    # ซ้าย = INSIGHT (สิ่งที่ตัวเลขบอก + Recommended) และกราฟเส้น ยอดขาย · กำไร · สต็อก
+    # ขวา = Action Plan (ระบบสรุปจาก product_action + ทีมเพิ่มเอง) และตารางสินค้า ACTION / NOTE รายตัว
+    from modules import group_page as GP
+    gp_insight, gp_chart = W.HTML(), W.HTML()
+    gp_plan = W.VBox()
+    gp_plan.add_class("gp-items")
+    gp_new = W.Text(placeholder="เพิ่มงานเอง เช่น คุยซัพพลายเออร์ขอลดต้นทุน", layout=W.Layout(width="auto", flex="1 1 auto"))
+    gp_add = pill("+ เพิ่มงาน")
+    gp_plan_msg = W.HTML()
+    gp_add_row = W.HBox([gp_new, gp_add])
+    gp_add_row.add_class("gp-add-row")
+    gp_plan_card = W.VBox([W.HTML('<h3 class="gp-h">Action Plan</h3><div class="muted small">สิ่งที่ควรทำจาก Insight · '
+                                  'ตัวเลขด้านขวา = จำนวนรุ่นที่ระบบแนะนำงานนี้</div>'),
+                           gp_plan, gp_add_row, gp_plan_msg])
+    gp_plan_card.add_class("gp-card")
+    gp_tbl_head, gp_pg, gp_msg = W.HTML(), W.HTML(), W.HTML()
+    gp_rows = W.VBox()
+    gp_rows.add_class("gp-rows")
+    gp_prev, gp_next = pill("‹ ก่อนหน้า"), pill("ถัดไป ›")
+    gp_save = pill("บันทึก ACTION / NOTE", "dark")
+    gp_foot = W.HBox([gp_save, gp_msg, gp_prev, gp_pg, gp_next])
+    gp_foot.add_class("gp-foot")
+    gp_tbl = W.VBox([gp_tbl_head, gp_rows, gp_foot])
+    gp_tbl.add_class("gp-card")
+    gp_left, gp_right = W.VBox([gp_insight, gp_chart]), W.VBox([gp_plan_card, gp_tbl])
+    gp_left.add_class("gp-col")
+    gp_right.add_class("gp-col")
+    gp_grid = W.Box([gp_left, gp_right])
+    gp_grid.add_class("gp-grid")
+    gp_back = pill("← กลับภาพรวม")
+    gp_sql = W.HTML()
+    gp_page = W.VBox([gp_grid, W.HBox([gp_back]), gp_sql])
+    gp_page.add_class("gp-page")
+    pages["grp"], render["grp"] = gp_page, (lambda: None)
+    plan_state = {"dec": None, "page": 0, "pages": 1, "fields": {}, "orig": {}, "options": []}
+
+    def _gp_alert(t):
+        return f'<span role="alert" class="gp-err">{_e(str(t))}</span>'
+
+    def gp_render_plan():
+        d = plan_state["dec"]
+        items = GP.plan_items(_DB, m, d, SCOPE_SQL)
+        custom = GP.custom_items(_DB, d)
+        rows = [W.HTML(f'<div class="gp-item"><span class="gp-no">{i}</span><span class="gp-txt">{_e(t)}</span>'
+                       f'<span class="gp-cnt">{n:,} รุ่น</span></div>') for i, (t, n) in enumerate(items, 1)]
+        for c in custom:
+            h = W.HTML(f'<div class="gp-item gp-own"><span class="gp-no">+</span><span class="gp-txt">{_e(c["note"])}</span>'
+                       '<span class="gp-cnt">เพิ่มเอง</span></div>')
+            b = W.Button(description="ลบ", tooltip="ลบงานที่เพิ่มเองนี้", layout=W.Layout(width="auto"))
+            b.add_class("gp-del")
+            b.on_click(lambda _b, k=c["task_key"]: gp_del(k))
+            r = W.HBox([h, b])
+            r.add_class("gp-own-row")
+            rows.append(r)
+        gp_plan.children = rows or [W.HTML('<div class="muted">ระบบยังไม่มีงานแนะนำ · เพิ่มงานเองได้ด้านล่าง</div>')]
+        plan_state["options"] = [t for t, _ in items] + [c["note"] for c in custom]
+        for act, _note in plan_state["fields"].values():
+            act.options = tuple(plan_state["options"])
+
+    def gp_render_table():
+        d = plan_state["dec"]
+        rows, total, n_pages = GP.products(_DB, m, d, SCOPE_SQL, plan_state["page"])
+        plan_state["pages"] = n_pages
+        gp_tbl_head.value = (f'<h3 class="gp-h">รายการสินค้าในกลุ่ม · {total:,} รุ่น</h3>'
+                             f'<div class="muted small">{_e(GP.ORDER_NOTE[d])} · ACTION เลือกจาก Action Plan หรือพิมพ์เองได้ '
+                             '· คลิกชื่อสินค้าเพื่อเปิดการ์ด</div>'
+                             '<div class="gp-tr gp-th"><span>รายการสินค้า</span><span>สถานะ</span><span>ACTION</span><span>NOTE</span></div>')
+        fields, orig, out = {}, {}, []
+        for r in rows:
+            pid = str(r["product_id"])
+            info = W.HTML(f'<div class="gp-prod" {_bus_attr("p:" + pid)}>{_thumb(pid, r["product_name"], 40)}'
+                          f'<div><b>{_e(str(r["product_name"])[:48])}</b>'
+                          f'<div class="muted small">{_e(pid)} · {_e(r["metric"])}</div></div></div>')
+            st = str(r["status"] or "")
+            stt = W.HTML(f'<span class="gp-st gp-st-{_e(st.lower())}">{_e(st)}</span>')
+            act = W.Combobox(value=r["action"], options=tuple(plan_state["options"]), ensure_option=False,
+                             placeholder=("แนะนำ: " + r["suggest"]) if r["suggest"] else "เลือกหรือพิมพ์ Action",
+                             layout=W.Layout(width="100%"))
+            note = W.Text(value=r["note"], placeholder="NOTE", layout=W.Layout(width="100%"))
+            row = W.Box([info, stt, act, note])
+            row.add_class("gp-tr")
+            out.append(row)
+            fields[pid], orig[pid] = (act, note), (r["action"], r["note"])
+        gp_rows.children = out or [W.HTML('<div class="muted">ไม่มีสินค้าในกลุ่มนี้</div>')]
+        plan_state.update(fields=fields, orig=orig)
+        gp_pg.value = f'<span class="muted small">หน้า {plan_state["page"] + 1:,} / {n_pages:,}</span>'
+        gp_prev.disabled = plan_state["page"] <= 0
+        gp_next.disabled = plan_state["page"] >= n_pages - 1
+
+    def gp_save_rows(_=None):
+        edits = [(pid, a.value, n.value) for pid, (a, n) in plan_state["fields"].items()
+                 if (a.value.strip(), n.value.strip()) != tuple(x.strip() for x in plan_state["orig"][pid])]
+        if not edits:
+            gp_msg.value = '<span class="muted small">ไม่มีรายการที่เปลี่ยน</span>'
+            return True
+        try:
+            GP.save_products(_DB, plan_state["dec"], edits)
+        except ValueError as ex:
+            _DB.conn.rollback()
+            gp_msg.value = _gp_alert(ex)
+            return False
+        except Exception:
+            _DB.conn.rollback()
+            gp_msg.value = _gp_alert("บันทึกไม่สำเร็จ ลองอีกครั้ง")
+            return False
+        for pid, a, n in edits:
+            plan_state["orig"][pid] = (a.strip(), n.strip())
+        gp_msg.value = f'<span role="status" class="gp-ok">บันทึกแล้ว {len(edits):,} รายการ</span>'
+        return True
+
+    def gp_turn(step):
+        if gp_save_rows():
+            plan_state["page"] = min(max(0, plan_state["page"] + step), plan_state["pages"] - 1)
+            gp_render_table()
+
+    def gp_add_task(_=None):
+        try:
+            GP.add_custom(_DB, plan_state["dec"], gp_new.value)
+        except ValueError as ex:
+            gp_plan_msg.value = _gp_alert(ex)
+            return
+        except Exception:
+            _DB.conn.rollback()
+            gp_plan_msg.value = _gp_alert("เพิ่มงานไม่สำเร็จ ลองอีกครั้ง")
+            return
+        gp_new.value = ""
+        gp_plan_msg.value = '<span role="status" class="gp-ok">เพิ่มงานแล้ว · เลือกใช้ในคอลัมน์ ACTION ได้</span>'
+        gp_render_plan()
+
+    def gp_del(key):
+        try:
+            GP.delete_custom(_DB, plan_state["dec"], key)
+        except Exception:
+            _DB.conn.rollback()
+            gp_plan_msg.value = _gp_alert("ลบงานไม่สำเร็จ")
+            return
+        gp_plan_msg.value = '<span role="status" class="gp-ok">ลบงานแล้ว</span>'
+        gp_render_plan()
+
+    gp_add.on_click(gp_add_task)
+    gp_save.on_click(gp_save_rows)
+    gp_prev.on_click(lambda _: gp_turn(-1))
+    gp_next.on_click(lambda _: gp_turn(1))
+    gp_back.on_click(lambda _: go("over"))
+    try:
+        gp_sql.value = (f'<details class="ppm-sql"><summary>ดู SQL ตารางที่บันทึก Action Plan และ ACTION / NOTE รายสินค้า</summary>'
+                        f'<pre>{_e(open(path("sql", "02_overview_plan.sql"), encoding="utf-8").read())}</pre></details>')
+    except OSError:
+        pass
 
     def open_plan(decision):
-        group, insight, tasks = OVERVIEW_PLANS[decision]
-        plan_title.value = (f'<div role="heading" aria-level="2" style="--plan-color:{DEC_COLOR[decision]}">'
-                            f'<h2>Insight → แผนงาน</h2></div>')
-        plan_result.value = ""
-        plan_save.disabled = True
-        plan_state["dec"] = decision
+        if plan_state["fields"] and plan_state["dec"] and plan_state["dec"] != decision:
+            gp_save_rows()
+        plan_state.update(dec=decision, page=0, fields={}, orig={})
         go("grp")
         head.value = head_html("grp").replace("<h1>กลุ่มสินค้า</h1>", f"<h1>{_e(_dl(decision))}</h1>", 1)
+        gp_msg.value = gp_plan_msg.value = ""
         try:
-            stats = _DB.one("SELECT COUNT(*) AS n, SUM(h.normal_qty) AS monthly, SUM(h.stock_qty) AS stock "
-                            "FROM product_health h "
-                            "JOIN product p ON p.product_id = h.product_id "
-                            "LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
-                            "WHERE h.as_of_month_no = ? AND h.decision = ? AND " + SCOPE_SQL, (m, decision))
-            saved = (_DB.query("SELECT task_key, note, is_done FROM overview_action_plan WHERE group_key = ?", (group,))
-                     if _DB.table_exists("overview_action_plan") else [])
-        except Exception:
+            GP.ensure_tables(_DB)
+            n, facts, rec = GP.insight(_DB, m, decision, SCOPE_SQL)
+            pts, cost = GP.trend(_DB, m, decision, SCOPE_SQL)
+            gp_insight.value = (f'<div class="gp-card gp-ins" style="--plan-color:{DEC_COLOR[decision]}">'
+                                f'<h3 class="gp-h">INSIGHT</h3><div class="muted small">สิ่งที่ตัวเลขกำลังบอก · ข้อมูลถึง {_e(ym)}</div>'
+                                f'<ul class="gp-facts">{"".join(f"<li>{x}</li>" for x in facts)}</ul>'
+                                f'<div class="gp-rec"><b>Recommended</b><p>{_e(rec)}</p></div></div>')
+            gp_chart.value = (f'<div class="gp-card"><h3 class="gp-h">ยอดขาย · กำไร · สต็อก 12 เดือน</h3>'
+                              f'<div class="muted small">รวมทุกรุ่นในกลุ่มนี้ ({n:,} รุ่น)</div>{GP.chart_svg(pts, cost)}</div>')
+            gp_render_plan()
+            gp_render_table()
+        except Exception as ex:
             _DB.conn.rollback()
-            plan_body.children = ()
-            plan_result.value = '<span role="alert">โหลดแผนงานไม่ได้ กรุณาปิดแล้วเปิดใหม่</span>'
-            return
-        current = {r["task_key"]: (r["note"], bool(r["is_done"])) for r in saved}
-        plan_state.update(group=group, original=current)
-        plan_fields.clear()
-        rows = []
-        for key, title in tasks:
-            note, done = current.get(key, ("", False))
-            label = W.HTML(f'<b>{_e(title)}</b>')
-            label.add_class("ov-plan-task")
-            comment = W.Text(value=note, placeholder="ความคิดเห็น", tooltip=f"ความคิดเห็น · {title}",
-                             layout=W.Layout(width="100%"))
-            status = W.Checkbox(value=done, description="เสร็จ", indent=False, tooltip=f"เสร็จ · {title}",
-                                layout=W.Layout(width="auto"))
-            plan_fields[key] = (comment, status)
-            row = W.Box([label, comment, status])
-            row.add_class("ov-plan-row")
-            rows.append(row)
-        try:
-            ins_html = _plan_insight(_DB, m, decision)
-        except Exception:
-            _DB.conn.rollback()
-            ins_html = f'<p><b>{stats["n"]:,} รุ่น</b></p>'
-        summary = W.HTML(f'<h3>Insight</h3>{ins_html}<p class="ov-pi-so">→ {_e(insight)}</p>'
-                         f'<button type="button" class="fb-btn" {_bus_attr("dec:" + decision)}>ดูรายชื่อสินค้าในกลุ่มนี้ →</button>')
-        summary.add_class("ov-plan-insight")
-        plan_body.children = (summary, W.VBox([W.HTML("<h3>แผนงาน</h3>"), *rows]))
-        plan_save.disabled = False
-
-    def save_plan(_):
-        original = plan_state["original"]
-        fields = {key: (comment.value.strip(), status.value) for key, (comment, status) in plan_fields.items()}
-        edits = [(plan_state["group"], key, note, int(done)) for key, (note, done) in fields.items()
-                 if (note, done) != original.get(key, ("", False))]
-        if any(len(note) > 2000 for note, _done in fields.values()):
-            plan_result.value = '<span role="alert">ความคิดเห็นแต่ละงานใส่ได้ไม่เกิน 2,000 ตัวอักษร</span>'
-            return
-        try:
-            if edits:
-                if not _DB.table_exists("overview_action_plan"):
-                    _DB.run_file(path("sql", "02_overview_plan.sql"))
-                _DB.upsert("overview_action_plan", ["group_key", "task_key", "note", "is_done"],
-                           edits, ["group_key", "task_key"])
-                plan_state["original"] = fields
-        except Exception:
-            _DB.conn.rollback()
-            plan_result.value = '<span role="alert">บันทึกไม่สำเร็จ ลองอีกครั้ง</span>'
-            return
-        plan_result.value = '<span role="status">บันทึกแล้ว</span>'
-
-    plan_save.on_click(save_plan)
-    plan_close.on_click(lambda _: go("over"))
+            gp_insight.value = _gp_alert(f"โหลดข้อมูลกลุ่มไม่ได้: {ex}")
 
     def do_undo():
         if add_modal.layout.display != "none":
