@@ -519,6 +519,7 @@ def start(real=False, operator=None):
         from modules import health as _h2
         _show('<div class="ppm-card muted">กำลังคำนวณใหม่หลังเอาสินค้านอกขอบเขต (JYSK / ORDER) ออก ใช้เวลาสักครู่…</div>')
         _h2.run_analysis(_DB, verbose=False)
+    _recalc_if_sql_changed()
     m = _DB.one("SELECT MAX(as_of_month_no) AS m FROM product_health")
     ym = no_to_ym(m["m"]) if m and m["m"] else "ยังไม่คำนวณ"
     n = _DB.one("SELECT COUNT(*) AS n FROM product")["n"]
@@ -663,6 +664,33 @@ OVERVIEW_PLANS = {
 def _dl(d):
     """ชื่อคำแนะนำที่แสดงบนจอ"""
     return DEC_LABEL.get(d, d)
+
+
+def _recalc_if_sql_changed():
+    """สูตร SQL เปลี่ยน (เช่น เลิกนับยอดงานโครงการ) -> คำนวณใหม่ครั้งเดียวตอนเปิดแอป
+    จำลายนิ้วมือของไฟล์ sql/1*.sql ไว้ใน logs/calc_sql_version.txt (ไฟล์ text)"""
+    import hashlib
+    from modules import health as _hl
+    h = hashlib.md5()
+    for f in sorted(glob.glob(path("sql", "1*.sql"))):
+        h.update(open(f, "rb").read())
+    tag = (CFG.get("DB_NAME") if _DB.engine == "mysql" else os.path.basename(CFG.get("SQLITE_PATH", "sqlite")))
+    ver = h.hexdigest()
+    vf = path("logs", "calc_sql_version_" + _re.sub(r"[^\w.-]", "_", str(tag)) + ".txt")   # แยกตามฐาน
+    try:
+        old = open(vf, encoding="utf-8").read().strip()
+    except OSError:
+        old = ""
+    if old == ver or not _DB.table_exists("product_health"):
+        return False
+    if not (_DB.one("SELECT COUNT(*) AS n FROM sales_month") or {}).get("n"):
+        return False
+    _show('<div class="ppm-card muted">สูตรคำนวณมีการปรับ กำลังคำนวณใหม่ครั้งเดียว ใช้เวลาสักครู่…</div>')
+    _hl.run_analysis(_DB, verbose=False)
+    os.makedirs(os.path.dirname(vf), exist_ok=True)
+    with open(vf, "w", encoding="utf-8") as fh:
+        fh.write(ver)
+    return True
 
 
 MONTH_FILES = ["sales_month.csv", "sales_branch_month.csv", "stock_month.csv", "stock_now.csv",
