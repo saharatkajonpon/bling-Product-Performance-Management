@@ -784,86 +784,6 @@ def overview_visual(db=None):
             + (f'<div class="muted small ov-side-note">{_e(side_note)}</div>' if side_note else "")
             + _more(f'{SCOPE_NOTE} · ข้อมูลถึง {_e(no_to_ym(m))}', "นับอย่างไร")
             + '</div></div>')
-    base = ("FROM product_action a JOIN product_health h ON h.product_id = a.product_id AND h.as_of_month_no = a.as_of_month_no "
-            "JOIN product p ON p.product_id = a.product_id LEFT JOIN stock_now sn ON sn.product_id = a.product_id "
-            "LEFT JOIN calc_price_now cb ON cb.product_id = a.product_id"
-            + cost_join + "WHERE a.as_of_month_no = ? AND " + SCOPE_SQL)
-    fb_col = ", CASE WHEN pc.coi IS NOT NULL AND pc.coi > 0 THEN 0 ELSE 1 END AS used_fallback " if has_cost else ", 0 AS used_fallback "
-    cols = ("SELECT a.action_text, a.action_qty, h.product_id, p.product_name, h.decision, h.cover_month, h.normal_qty, "
-            + rp + " AS rp" + fb_col)
-    clear_sql = cols + ", COALESCE(a.action_qty, 0) * " + val_expr + " AS val " + base + " AND a.action_text LIKE 'ระบาย%'"
-    order_sql = cols + ", h.normal_qty * " + rp + " AS val " + base + " AND a.action_text LIKE 'สั่งเพิ่ม%'"
-    n_clear = db.one("SELECT COUNT(*) AS n " + base + " AND a.action_text LIKE 'ระบาย%'", (m,))["n"]
-    n_order = db.one("SELECT COUNT(*) AS n " + base + " AND a.action_text LIKE 'สั่งเพิ่ม%'", (m,))["n"]
-    fb_clear = (db.one("SELECT SUM(CASE WHEN pc.coi IS NULL OR pc.coi <= 0 THEN 1 ELSE 0 END) AS n " + base
-                       + " AND a.action_text LIKE 'ระบาย%'", (m,)) or {}).get("n") or 0 if has_cost else 0
-    how = {"ระบายด้วยการลองลดราคา": ("ลองลดราคา", "ยังไม่เคยลดเกิน 20%"),
-           "ระบายด้วยการลดราคา": ("ลดราคา", "เคยลดแล้วขายได้มากขึ้น"),
-           "ระบายด้วยการจัดชุด": ("จัดชุด / ย้ายไปโชว์สาขาอื่น", "เคยลดแล้วยอดไม่เพิ่ม")}
-
-    def money(v):
-        v = float(v or 0)
-        return f"฿{v / 1e6:,.2f} ล้าน" if v >= 1e6 else f"฿{v:,.0f}"
-
-    def row(i, t, kind):
-        extra = ""
-        if kind == "clear":
-            act, why = next((v for k, v in how.items() if str(t["action_text"]).startswith(k)), ("ระบาย", ""))
-            main = f"{act} · {_n(t['action_qty'])} ชิ้น"
-            if has_cost and t.get("used_fallback"):
-                extra = ' <span class="why" title="ไม่มีข้อมูลต้นทุน ใช้ราคาที่ขายได้จริงเป็นค่าสำรอง">ราคาขายจริง*</span>'
-        else:
-            cv = None if t["cover_month"] is None else float(t["cover_month"])
-            main = f"สั่งเพิ่ม · {_n(t['action_qty'])} ชิ้น"
-            why = "ของหมดแล้ว" if not cv else f"ของพอขายอีก {cv:.1f} เดือน"
-        return (f'<div class="tk2" {_bus_attr("p:" + str(t["product_id"]))}><span class="no">{i}</span>'
-                f'{_thumb(t["product_id"], t["product_name"], 40)}<div class="tt"><b>{_e(main)}</b> '
-                f'<span class="why">{_e(why)}</span>{extra}<div class="muted">{_e(str(t["product_name"])[:44])}</div></div>'
-                f'<div class="tv">{money(t["val"])}{"" if kind == "clear" else "<small> /เดือน</small>"}</div></div>')
-    if has_cost:
-        c_title = "เงินจมมากที่สุด (ต้นทุน) · ระบายก่อน"
-        c_sub = (f"{n_clear:,} ตัวที่ต้องระบาย · เรียงตาม จำนวนที่ต้องระบาย × ต้นทุน (COI)"
-                 + (f" · ตัวที่ไม่มีต้นทุน {int(fb_clear):,} ตัว ใช้ราคาขายจริงแทน*" if fb_clear else "")
-                 + " · คลิกเพื่อดูสินค้า")
-        c_note = ""
-    else:
-        c_title = "มูลค่าของค้างมากที่สุด · ระบายก่อน"
-        c_sub = f"{n_clear:,} ตัวที่ต้องระบาย · เรียงตาม จำนวนที่ต้องระบาย × ราคาที่ขายได้จริง · คลิกเพื่อดูสินค้า"
-        c_note = _more("เนื่องจากต้นทุนเป็นความลับบริษัท ในฐานเดโมจึงใช้ราคาที่ขายได้จริงเป็นตัวแทน (proxy) ในการจัดลำดับความสำคัญ",
-                       "ทำไมใช้ราคาขายจริง")
-    import ipywidgets as W
-
-    def queue(title, description, note, query, count, kind):
-        # กรอบสูงเท่า 5 แถว เลื่อน scroll ดูอันดับถัดไปได้ตั้งแต่แรก (ไม่มีปุ่มดูเพิ่มเติม · Boss สั่ง)
-        top = W.HTML(f'<h3 style="margin:0 0 2px">{title}</h3>')
-        heading = W.HTML(f'<div class="muted small">{description}</div>{note}')
-        rows = W.VBox()
-        rows.add_class("ppm-queue-rows")
-        feedback = W.HTML()
-        cap = 300   # แสดงสูงสุด 300 อันดับในกรอบเลื่อน
-        try:
-            items = db.query(query + " ORDER BY val DESC, h.product_id, a.priority_no LIMIT ?", (m, cap))
-        except Exception:
-            items = []
-            feedback.value = '<span role="status">โหลดรายการไม่ได้ กรุณาลองอีกครั้ง</span>'
-        rows.children = ((W.HTML("".join(row(i, item, kind) for i, item in enumerate(items, 1))),) if items
-                         else (W.HTML('<div class="muted">ไม่มีสินค้าในรายการ</div>'),))
-        if len(items) > 5:
-            rows.add_class("on")             # กรอบเลื่อน (CSS .ppm-queue-rows.on)
-        if count > cap:
-            feedback.value = f'<div class="muted small">แสดง {cap:,} อันดับแรกจาก {count:,} ตัว · เลื่อนในกรอบเพื่อดูต่อ</div>'
-        card = W.VBox([top, heading, rows, feedback])
-        card.add_class("ppm-card")
-        return card
-
-    tasks = W.Box([
-        queue(c_title, c_sub, c_note, clear_sql, n_clear, "clear"),
-        queue("ของจะขาด · สั่งก่อน",
-              f"{n_order:,} ตัวที่ต้องสั่ง · เรียงตามยอดขายต่อเดือนที่จะเสียถ้าของขาด · คลิกเพื่อดูสินค้า",
-              "", order_sql, n_order, "order"),
-    ])
-    tasks.add_class("ppm")
-    tasks.add_class("ov2")
     cats = db.query("SELECT c.mch1_name AS cat, COUNT(*) AS n, SUM(h.stock_qty) AS q, SUM(h.stock_qty * " + val_expr + ") AS v "
                     "FROM product_health h JOIN product p ON p.product_id = h.product_id JOIN category c ON c.mch_code = p.mch_code "
                     "LEFT JOIN stock_now sn ON sn.product_id = h.product_id LEFT JOIN calc_price_now cb ON cb.product_id = h.product_id"
@@ -894,7 +814,6 @@ def overview_visual(db=None):
                f'<span>{"เงินจม (ต้นทุน)" if has_cost else "มูลค่าของค้าง"} · เริ่มระบายจากบนสุด</span></div>'
                f'{cat_rows}<div class="ov-g-foot">{_more(cat_note, "คิดมูลค่าอย่างไร")}</div></div></div>')
     _show(f'<div class="ov-sec is-pie">{head}{pie_box}</div>')
-    display(tasks)
 
 
 def overview(db=None, top=5):
@@ -1831,7 +1750,17 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .ov-g-list{flex:1;min-width:240px;display:flex;flex-direction:column;gap:6px}
 .ov-g-row{font:inherit;color:inherit;text-align:left;width:100%;border:0;background:transparent;display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:12px;cursor:pointer;transition:background .15s}
 .ov-arc-remainder{cursor:default}
-.ov-plan.ppm-modal-inner{max-width:980px;padding:24px;box-sizing:border-box}
+.ov-plan{padding:24px;box-sizing:border-box;background:var(--pearl-card);border:1px solid var(--pearl-line);border-radius:18px;box-shadow:var(--pearl-shadow)}
+.ov-plan-row,.ov-plan-row>*{overflow:visible !important}
+.ppm-rail .ppm-subnav-box{gap:2px;margin:4px 0 8px 18px;padding-left:10px;border-left:2px solid var(--pearl-line)}
+.ppm-rail .ppm-subnav.jupyter-button,.ppm-rail .ppm-subnav{height:30px !important;width:auto !important;font-size:13px !important;
+ background:transparent !important;color:var(--pearl-muted) !important;border-radius:8px !important;justify-content:flex-start !important;
+ text-align:left !important;padding:0 10px !important;box-shadow:none !important}
+.ppm-rail .ppm-subnav:hover{color:var(--pearl-ink) !important;background:var(--pearl-inset) !important}
+.ppm-rail .ppm-subnav.on{background:#E4E3DF !important;color:#141414 !important;font-weight:600 !important}
+.ppm-shell.theme-dark .ppm-rail .ppm-subnav.on{background:#333 !important;color:#EDEDED !important}
+.ppm .pc:hover .pc-go,.pc:hover .pc-go{background:#E4E3DF !important;color:#141414 !important;border-color:#C9C7C1 !important}
+.ppm-shell.theme-dark .pc:hover .pc-go{background:#3A3A3A !important;color:#EDEDED !important;border-color:#555 !important}
 .ov-plan-head{padding:0 0 14px;border-bottom:1px solid var(--pearl-line);margin-bottom:16px}
 .ov-plan-head h2{margin:0;color:var(--pearl-ink);border-left:4px solid var(--plan-color);padding-left:12px}
 .ov-plan-grid{display:grid;grid-template-columns:minmax(180px,2fr) minmax(0,3fr);gap:22px}
@@ -2266,6 +2195,7 @@ R7_CSS = """<style>
 
 NAV = [  # key, ชื่อเมนู, หัวเรื่อง, คำอธิบาย, เจ้าของ (MEMBER_n)
     ("over", "ภาพรวม", "ภาพรวมสินค้า", "สินค้าแต่ละตัวอยู่กลุ่มไหน: ขายดี / ยอดตก / ขายน้อย / ของค้าง และควรทำอะไรต่อ", 3),
+    ("grp", "กลุ่มสินค้า", "กลุ่มสินค้า", "Insight ของกลุ่ม และแผนงานที่ต้องทำต่อ · บันทึกความเห็นและสถานะได้", 3),
     ("data", "ข้อมูล", "ข้อมูลของเรา", "ตารางทั้งหมด · คีย์หลัก (PK) · ความสัมพันธ์ (FK) · ER Diagram", 1),
     ("prod", "สินค้า", "สินค้า", "ดูรายชื่อตามคำแนะนำ หรือค้นการ์ดสินค้ารายตัว", 3),
     ("promo", "ราคาโปร", "ราคาโปรโมชั่น",
@@ -3365,25 +3295,25 @@ def app(db=None):
     plan_body.add_class("ov-plan-grid")
     plan_result = W.HTML()
     plan_save = pill("บันทึกแผนงาน", "dark")
-    plan_close = pill("ปิด")
+    plan_close = pill("← กลับภาพรวม")
     plan_footer = W.HBox([plan_save, plan_close, plan_result])
     plan_footer.add_class("ov-plan-footer")
+    # Boss: กดกลุ่มแล้วเปิดเป็นหน้าใหม่ (ไม่ใช่ป๊อปอัป) และมีเมนูย่อยใต้ "ภาพรวม"
     plan_dialog = W.VBox([plan_title, plan_body, plan_footer])
-    plan_dialog.add_class("ppm-modal-inner")
     plan_dialog.add_class("ov-plan")
-    plan_modal = W.Box([plan_dialog])
-    plan_modal.add_class("ppm-modal")
-    plan_modal.layout.display = "none"
+    pages["grp"], render["grp"] = plan_dialog, (lambda: None)
     plan_fields = {}
-    plan_state = {"group": None, "original": {}}
+    plan_state = {"group": None, "original": {}, "dec": None}
 
     def open_plan(decision):
         group, insight, tasks = OVERVIEW_PLANS[decision]
         plan_title.value = (f'<div role="heading" aria-level="2" style="--plan-color:{DEC_COLOR[decision]}">'
-                            f'<h2>{_e(_dl(decision))}</h2></div>')
+                            f'<h2>Insight → แผนงาน</h2></div>')
         plan_result.value = ""
         plan_save.disabled = True
-        plan_modal.layout.display = "flex"
+        plan_state["dec"] = decision
+        go("grp")
+        head.value = head_html("grp").replace("<h1>กลุ่มสินค้า</h1>", f"<h1>{_e(_dl(decision))}</h1>", 1)
         try:
             stats = _DB.one("SELECT COUNT(*) AS n, SUM(h.normal_qty) AS monthly, SUM(h.stock_qty) AS stock "
                             "FROM product_health h "
@@ -3446,12 +3376,9 @@ def app(db=None):
         plan_result.value = '<span role="status">บันทึกแล้ว</span>'
 
     plan_save.on_click(save_plan)
-    plan_close.on_click(lambda _: setattr(plan_modal.layout, "display", "none"))
+    plan_close.on_click(lambda _: go("over"))
 
     def do_undo():
-        if plan_modal.layout.display != "none":
-            plan_modal.layout.display = "none"
-            return
         if add_modal.layout.display != "none":
             if cat_inner.layout.display != "none":
                 close_category_picker()
@@ -3470,6 +3397,7 @@ def app(db=None):
             k = st["key"]
             cur["key"] = k
             _mark(list(navs.values()), navs.get(k))
+            sync_sub(k)
             for k_ in pages:
                 main.remove_class(f"pg-{k_}")
             main.add_class(f"pg-{k}")
@@ -3516,7 +3444,6 @@ def app(db=None):
         elif msg.startswith("plan:") and msg[5:] in OVERVIEW_PLANS:
             open_plan(msg[5:])
         elif msg.startswith("dec:"):
-            plan_modal.layout.display = "none"
             push_hist(snap_state())
             undo_ctx["busy"] = True
             busy["st"] = True
@@ -3802,6 +3729,7 @@ def app(db=None):
             push_hist(snap_state())
         cur["key"] = key
         _mark(list(navs.values()), navs.get(key))
+        sync_sub(key)
         for k_ in pages:                      # ลายเส้นเฟอร์นิเจอร์พื้นหลังเปลี่ยนตามหน้า (CSS .pg-<หน้า>)
             main.remove_class(f"pg-{k_}")
         main.add_class(f"pg-{key}")
@@ -3823,6 +3751,24 @@ def app(db=None):
             b.add_class("has-icon")
         b.on_click(lambda _b, k=key: go(k))
         navs[key] = b
+    # เมนูย่อยใต้ "ภาพรวม": โผล่เมื่อเปิดหน้ากลุ่ม (ขายดี / ยอดตก / ขายน้อย / ของค้าง)
+    subs = {}
+    for d in OVERVIEW_PLANS:
+        sb = W.Button(description=_dl(d), tooltip=_dl(d))
+        sb.add_class("ppm-subnav")
+        sb.on_click(lambda _b, d=d: open_plan(d))
+        subs[d] = sb
+    sub_box = W.VBox(list(subs.values()))
+    sub_box.add_class("ppm-subnav-box")
+    sub_box.layout.display = "none"
+
+    def sync_sub(key):
+        on_grp = key == "grp"
+        sub_box.layout.display = "flex" if on_grp else "none"
+        if on_grp:
+            navs["over"].add_class("on")
+        for d, sb in subs.items():
+            (sb.add_class if on_grp and d == plan_state["dec"] else sb.remove_class)("on")
     # โลโก้ BLING บนสุดของแถบซ้าย เหนือเมนู "ภาพรวม" (images/brand/bling_logo_tight.png · พื้นโปร่งใส)
     logo_f = path("images", "brand", "bling_logo_tight.png")
     logo_w = []
@@ -3847,13 +3793,18 @@ def app(db=None):
         f'<img src="x:" alt="" style="display:none" onerror="{_e(_RIPPLE_JS)}">'
         f'<img src="x:" alt="" style="display:none" onerror="{_e(_MOTION_JS)}"></div>'))
     ctrl.add_class("ppm-ctrl-box")
-    rail = W.VBox(logo_w + list(navs.values()) + [ctrl])
+    nav_items = []
+    for k_, b_ in navs.items():
+        nav_items.append(b_)
+        if k_ == "over":
+            nav_items.append(sub_box)
+    rail = W.VBox(logo_w + nav_items + [ctrl])
     rail.add_class("ppm-rail")
     main = W.VBox([head, holder])
     main.add_class("ppm-main")
     note = W.HTML(value=("ข้อมูลจริงของบริษัท · ห้ามแชร์" if REAL else "ข้อมูลปิดชื่อแล้ว"))  # ตัวเล็กมุมขวาล่าง
     note.add_class("ppm-note")
-    shell = W.HBox([rail, main, bus, modal, add_modal, note, plan_modal])
+    shell = W.HBox([rail, main, bus, modal, add_modal, note])
     shell.add_class("ppm-shell")
     _plain_widgets(shell, W)
     for pg in pages.values():          # หน้าที่ยังไม่ได้เปิด ยังไม่อยู่ใน shell ต้องไล่แยก
