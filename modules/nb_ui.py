@@ -626,6 +626,16 @@ SCOPE_SQL = "(p.status = 'ACTIVE' OR h.stock_qty > 0 OR COALESCE(sn.display_qty,
 SCOPE_NOTE = "นับเฉพาะตัวที่ยังขายอยู่ (ACTIVE) หรือยังมีของในคลัง / ตัวโชว์ / Repeat รอเข้า"
 DEC_COLOR = {"ดัน": "#16A34A", "จับตา": "#F59E0B", "หยุด": "#EF4444", "เคลียร์": "#0EA5E9"}
 DEC_TEXT = {"ดัน": "#15803D", "จับตา": "#D97706", "หยุด": "#DC2626", "เคลียร์": "#0284C7"}
+# ปุ่ม [ ] มุมขวาบนของการ์ดในหน้ากลุ่ม: กดแล้วการ์ดขยายเต็มจอ กดอีกครั้งหรือ Esc เพื่อย่อกลับ (ทำงานฝั่งเบราว์เซอร์)
+GP_MAX_BTN = (
+    '<button class="gp-max-b" type="button" title="ขยายเต็มจอ" aria-label="ขยายเต็มจอ" aria-pressed="false" '
+    'onclick="var c=this.closest(\'.gp-card\'),on=c.classList.toggle(\'gp-max\');'
+    'this.title=on?\'ย่อกลับ (Esc)\':\'ขยายเต็มจอ\';this.setAttribute(\'aria-pressed\',on)" '
+    'onkeydown="if(event.key===\'Escape\'&amp;&amp;this.closest(\'.gp-card\').classList.contains(\'gp-max\'))this.click()">'
+    '<svg class="gp-ic-open" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" '
+    'stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>'
+    '<svg class="gp-ic-close" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" '
+    'stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/></svg></button>')
 # ชื่อที่แสดงบนจอ (ค่าในฐานข้อมูลยังเป็น ดัน/จับตา/หยุด/เคลียร์) · ชื่อ = สถานการณ์ · บรรทัด → ใต้การ์ด = สิ่งที่ต้องทำ
 DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ยอดตก", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง", "เลิกขายแล้ว": "เลิกขายแล้ว"}
 
@@ -1735,7 +1745,8 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .gp-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--pearl-muted);margin-top:6px}
 .gp-k{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .gp-k-sales{background:#2563EB}.gp-k-profit{background:#16A34A}.gp-k-stock{background:#F59E0B}
-.gp-items{gap:8px;margin:12px 0;overflow:visible !important}
+.gp-items{gap:8px;margin:12px 0;overflow-x:hidden !important;overflow-y:auto !important;max-height:172px;padding-right:4px;scrollbar-width:thin;overscroll-behavior:contain}
+.gp-items>.widget-html,.gp-items>.widget-hbox{flex:none !important;margin:0 !important}
 .gp-item{display:flex;align-items:center;gap:12px;padding:11px 14px;border:1px solid var(--pearl-line);border-radius:12px;background:var(--pearl-inset)}
 .gp-no{flex:none;width:24px;height:24px;border-radius:50%;background:var(--pearl-card);border:1px solid var(--pearl-line);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
 .gp-txt{flex:1;line-height:1.45}
@@ -1749,7 +1760,28 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
  padding:10px 2px;border-bottom:1px solid var(--pearl-line);overflow:visible !important}
 .gp-tr>*{min-width:0;overflow:visible !important}
 .gp-th{font-size:12px;font-weight:600;color:var(--pearl-muted);letter-spacing:.04em;margin-top:12px;border-bottom:2px solid var(--pearl-line)}
-.gp-rows{overflow:visible !important}
+.gp-rows{overflow-x:hidden !important;overflow-y:auto !important;max-height:520px;scrollbar-width:thin;overscroll-behavior:contain}
+.gp-rows>*{flex:none !important}
+/* ปุ่ม [ ] ขยายการ์ดเต็มจอ (กราฟ · Action Plan · ตารางสินค้า) */
+.gp-card{position:relative}
+.gp-card>.widget-html,.gp-card>.widget-html>.widget-html-content{position:static !important;overflow:visible !important}
+.gp-h{padding-right:44px}
+.gp-max-b{position:absolute;top:16px;right:16px;z-index:3;width:32px;height:32px;padding:0;border-radius:9px;border:1px solid var(--pearl-line);
+ background:var(--pearl-card);color:var(--pearl-ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.gp-max-b:hover{border-color:var(--pearl-ink)}
+.gp-max-b:focus-visible{outline:2px solid var(--pearl-ink);outline-offset:2px}
+.gp-ic-close,.gp-max .gp-ic-open{display:none}
+.gp-max .gp-ic-close{display:block}
+.gp-card.gp-max{position:fixed !important;inset:28px !important;z-index:10000 !important;margin:0 !important;width:auto !important;height:auto !important;
+ max-width:none !important;overflow:auto !important;padding:26px 30px !important;transform:none !important;
+ box-shadow:0 0 0 100vmax rgba(15,15,15,.55),0 24px 60px rgba(0,0,0,.35) !important}
+.gp-chart-card.gp-max{display:flex !important;flex-direction:column}
+.gp-max .gp-chart{flex:1 1 0 !important;min-height:0 !important;height:auto !important;max-height:none !important;width:100% !important;margin-top:12px}
+.gp-max .gp-legend{flex:none;justify-content:center;font-size:13px}
+.gp-max .gp-items{max-height:none !important;overflow:visible !important}
+.gp-tbl-card.gp-max{display:flex !important;flex-direction:column;overflow:hidden !important}
+.gp-tbl-card.gp-max>*{flex:none}
+.gp-max .gp-rows{flex:1 1 0 !important;min-height:0 !important;max-height:none !important}
 .gp-prod{display:flex;align-items:center;gap:10px;cursor:pointer}
 .gp-prod:hover b{text-decoration:underline}
 .gp-st{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:600;background:#E4E3DF;color:#3F3F3F}
@@ -1765,8 +1797,40 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
  background:transparent !important;color:var(--pearl-muted) !important;border-radius:8px !important;justify-content:flex-start !important;
  text-align:left !important;padding:0 10px !important;box-shadow:none !important}
 .ppm-rail .ppm-subnav:hover{color:var(--pearl-ink) !important;background:var(--pearl-inset) !important}
-.ppm-rail .ppm-subnav.on{background:#E4E3DF !important;color:#141414 !important;font-weight:600 !important}
-.ppm-shell.theme-dark .ppm-rail .ppm-subnav.on{background:#333 !important;color:#EDEDED !important}
+/* เมนูย่อยใช้สีประจำกลุ่ม: จุดสี + ตัวอักษรสี · ตัวที่เปิดอยู่มีพื้นสีอ่อนและเส้นสีด้านซ้าย */
+.ppm-rail .ppm-subnav-good{--sn:#15803D;--snb:rgba(22,163,74,.13)}
+.ppm-rail .ppm-subnav-watch{--sn:#B45309;--snb:rgba(245,158,11,.16)}
+.ppm-rail .ppm-subnav-low{--sn:#DC2626;--snb:rgba(239,68,68,.12)}
+.ppm-rail .ppm-subnav-clear{--sn:#0284C7;--snb:rgba(14,165,233,.14)}
+.ppm-shell.theme-dark .ppm-rail .ppm-subnav-good{--sn:#4ADE80;--snb:rgba(74,222,128,.14)}
+.ppm-shell.theme-dark .ppm-rail .ppm-subnav-watch{--sn:#FBBF24;--snb:rgba(251,191,36,.14)}
+.ppm-shell.theme-dark .ppm-rail .ppm-subnav-low{--sn:#F87171;--snb:rgba(248,113,113,.14)}
+.ppm-shell.theme-dark .ppm-rail .ppm-subnav-clear{--sn:#38BDF8;--snb:rgba(56,189,248,.14)}
+.ppm-rail .ppm-subnav.jupyter-button,.ppm-rail .ppm-subnav{display:flex !important;align-items:center;gap:8px;color:var(--sn) !important;font-weight:500 !important}
+.ppm-rail .ppm-subnav::before{content:"";flex:0 0 8px;width:8px;height:8px;border-radius:50%;background:var(--sn)}
+.ppm-rail .ppm-subnav:hover{color:var(--sn) !important;background:var(--snb) !important}
+.ppm-rail .ppm-subnav.on,.ppm-shell.theme-dark .ppm-rail .ppm-subnav.on{background:var(--snb) !important;color:var(--sn) !important;font-weight:700 !important;box-shadow:inset 3px 0 0 var(--sn) !important}
+/* ไอคอนย่อ / ขยายแถบซ้าย */
+.ppm-shell .ppm-rail{transition:width .2s ease}
+.ppm-rail-tog-box{align-self:flex-end;margin:0 0 2px !important;width:auto !important;overflow:visible !important}
+.ppm-rail-tog{width:30px;height:30px;padding:0;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--pearl-muted);
+ display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.ppm-rail-tog:hover{border-color:var(--pearl-line);background:var(--pearl-inset);color:var(--pearl-ink)}
+.ppm-rail-tog:focus-visible{outline:2px solid var(--pearl-ink);outline-offset:1px}
+.ppm-rail-tog-arrow{transition:transform .2s ease;transform-origin:11px 9px}
+.ppm-shell.rail-min .ppm-rail-tog-arrow{transform:scaleX(-1)}
+.ppm-shell.rail-min .ppm-rail{width:66px !important;padding-inline:6px !important}
+.ppm-shell.rail-min .ppm-rail-tog-box{align-self:center}
+.ppm-shell.rail-min .ppm-rail-logo-box{display:none !important}
+.ppm-shell.rail-min .ppm-rail .ppm-nav{font-size:0 !important;justify-content:center !important;padding:0 !important;gap:0 !important}
+.ppm-shell.rail-min .ppm-rail .ppm-nav::before{content:"";width:17px;height:17px;flex:0 0 17px;background:currentColor;
+ mask:var(--ppm-nav-icon) center/contain no-repeat;-webkit-mask:var(--ppm-nav-icon) center/contain no-repeat}
+.ppm-shell.rail-min .ppm-rail .ppm-nav-over{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.6%22 stroke-linejoin%3D%22round%22%3E%3Crect x%3D%223%22 y%3D%223%22 width%3D%226%22 height%3D%226%22 rx%3D%221.2%22%2F%3E%3Crect x%3D%2211%22 y%3D%223%22 width%3D%226%22 height%3D%226%22 rx%3D%221.2%22%2F%3E%3Crect x%3D%223%22 y%3D%2211%22 width%3D%226%22 height%3D%226%22 rx%3D%221.2%22%2F%3E%3Crect x%3D%2211%22 y%3D%2211%22 width%3D%226%22 height%3D%226%22 rx%3D%221.2%22%2F%3E%3C%2Fsvg%3E")}
+.ppm-shell.rail-min .ppm-rail .ppm-subnav-box{margin:4px 0 8px !important;padding-left:0 !important;border-left:0 !important;align-items:center}
+.ppm-shell.rail-min .ppm-rail .ppm-subnav{font-size:0 !important;width:34px !important;justify-content:center !important;padding:0 !important;gap:0 !important}
+.ppm-shell.rail-min .ppm-rail .ppm-subnav::before{flex-basis:10px;width:10px;height:10px}
+.ppm-shell.rail-min .ppm-ctrl{flex-direction:column;align-items:center}
+.ppm-shell.rail-min .ppm-ctrl-b span{display:none}
 .ppm .pc:hover .pc-go,.pc:hover .pc-go{background:#E4E3DF !important;color:#141414 !important;border-color:#C9C7C1 !important}
 .ppm-shell.theme-dark .pc:hover .pc-go{background:#3A3A3A !important;color:#EDEDED !important;border-color:#555 !important}
 .ov-plan-head{padding:0 0 14px;border-bottom:1px solid var(--pearl-line);margin-bottom:16px}
@@ -3309,8 +3373,7 @@ def app(db=None):
     gp_plan_msg = W.HTML()
     gp_add_row = W.HBox([gp_new, gp_add])
     gp_add_row.add_class("gp-add-row")
-    gp_plan_card = W.VBox([W.HTML('<h3 class="gp-h">Action Plan</h3><div class="muted small">สิ่งที่ควรทำจาก Insight · '
-                                  'ตัวเลขด้านขวา = จำนวนรุ่นที่ระบบแนะนำงานนี้</div>'),
+    gp_plan_card = W.VBox([W.HTML('<h3 class="gp-h">Action Plan</h3>' + GP_MAX_BTN),
                            gp_plan, gp_add_row, gp_plan_msg])
     gp_plan_card.add_class("gp-card")
     gp_tbl_head, gp_pg, gp_msg = W.HTML(), W.HTML(), W.HTML()
@@ -3322,6 +3385,7 @@ def app(db=None):
     gp_foot.add_class("gp-foot")
     gp_tbl = W.VBox([gp_tbl_head, gp_rows, gp_foot])
     gp_tbl.add_class("gp-card")
+    gp_tbl.add_class("gp-tbl-card")
     gp_left, gp_right = W.VBox([gp_insight, gp_chart]), W.VBox([gp_plan_card, gp_tbl])
     gp_left.add_class("gp-col")
     gp_right.add_class("gp-col")
@@ -3361,7 +3425,7 @@ def app(db=None):
         d = plan_state["dec"]
         rows, total, n_pages = GP.products(_DB, m, d, SCOPE_SQL, plan_state["page"])
         plan_state["pages"] = n_pages
-        gp_tbl_head.value = (f'<h3 class="gp-h">รายการสินค้าในกลุ่ม · {total:,} รุ่น</h3>'
+        gp_tbl_head.value = (f'<h3 class="gp-h">รายการสินค้าในกลุ่ม · {total:,} รุ่น</h3>{GP_MAX_BTN}'
                              f'<div class="muted small">{_e(GP.ORDER_NOTE[d])} · ACTION เลือกจาก Action Plan หรือพิมพ์เองได้ '
                              '· คลิกชื่อสินค้าเพื่อเปิดการ์ด</div>'
                              '<div class="gp-tr gp-th"><span>รายการสินค้า</span><span>สถานะ</span><span>ACTION</span><span>NOTE</span></div>')
@@ -3460,11 +3524,11 @@ def app(db=None):
             n, facts, rec = GP.insight(_DB, m, decision, SCOPE_SQL)
             pts, cost = GP.trend(_DB, m, decision, SCOPE_SQL)
             gp_insight.value = (f'<div class="gp-card gp-ins" style="--plan-color:{DEC_COLOR[decision]}">'
-                                f'<h3 class="gp-h">INSIGHT</h3><div class="muted small">สิ่งที่ตัวเลขกำลังบอก · ข้อมูลถึง {_e(ym)}</div>'
+                                '<h3 class="gp-h">INSIGHT</h3>'
                                 f'<ul class="gp-facts">{"".join(f"<li>{x}</li>" for x in facts)}</ul>'
                                 f'<div class="gp-rec"><b>Recommended</b><p>{_e(rec)}</p></div></div>')
-            gp_chart.value = (f'<div class="gp-card"><h3 class="gp-h">ยอดขาย · กำไร · สต็อก 12 เดือน</h3>'
-                              f'<div class="muted small">รวมทุกรุ่นในกลุ่มนี้ ({n:,} รุ่น)</div>{GP.chart_svg(pts, cost)}</div>')
+            gp_chart.value = (f'<div class="gp-card gp-chart-card"><h3 class="gp-h">ยอดขาย · กำไร · สต็อก 12 เดือน</h3>{GP_MAX_BTN}'
+                              f'{GP.chart_svg(pts, cost)}</div>')
             gp_render_plan()
             gp_render_table()
         except Exception as ex:
@@ -3849,6 +3913,7 @@ def app(db=None):
     for d in OVERVIEW_PLANS:
         sb = W.Button(description=_dl(d), tooltip=_dl(d))
         sb.add_class("ppm-subnav")
+        sb.add_class("ppm-subnav-" + GP.GROUP_KEY[d])      # สีประจำกลุ่ม (ขายดี เขียว · ยอดตก ส้ม · ขายน้อย แดง · ของค้าง ฟ้า)
         sb.on_click(lambda _b, d=d: open_plan(d))
         subs[d] = sb
     sub_box = W.VBox(list(subs.values()))
@@ -3869,6 +3934,20 @@ def app(db=None):
         src = "data:image/png;base64," + base64.b64encode(open(logo_f, "rb").read()).decode()
         logo_w = [W.HTML(value=f'<img class="ppm-rail-logo" src="{src}" alt="BLING · Product Performance Management">')]
         logo_w[0].add_class("ppm-rail-logo-box")
+    # ไอคอนย่อ / ขยายแถบซ้าย (มุมขวาบนข้างโลโก้) · จำค่าไว้ในเครื่อง
+    rail_js = ("var s=this.closest('.ppm-shell'),on=s.classList.toggle('rail-min');"
+               "try{localStorage.setItem('bling_rail_min',on?'1':'0')}catch(e){}"
+               "this.title=on?'ขยายแถบเมนู':'ย่อแถบเมนู';this.setAttribute('aria-expanded',!on)")
+    rail_init = ("var t=this;setTimeout(function(){var s=t.closest('.ppm-shell');try{if(s&amp;&amp;localStorage.getItem('bling_rail_min')==='1')"
+                 "{s.classList.add('rail-min');var b=s.querySelector('.ppm-rail-tog');if(b){b.title='ขยายแถบเมนู';"
+                 "b.setAttribute('aria-expanded','false')}}}catch(e){}},80)")
+    rail_tog = W.HTML(value=(
+        f'<button class="ppm-rail-tog" type="button" title="ย่อแถบเมนู" aria-label="ย่อ / ขยายแถบเมนู" aria-expanded="true" onclick="{rail_js}">'
+        '<svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" '
+        'stroke-linejoin="round"><rect x="2.5" y="3" width="13" height="12" rx="2.2"/><path d="M7 3v12"/>'
+        '<path class="ppm-rail-tog-arrow" d="M12 7.2 10.2 9l1.8 1.8"/></svg></button>'
+        f'<img src="x:" alt="" style="display:none" onerror="{rail_init}">'))
+    rail_tog.add_class("ppm-rail-tog-box")
     # มุมล่างของแถบซ้าย: ปุ่มเปลี่ยนภาษา (ไทย/อังกฤษ) + โหมดมืด/สว่าง · ทำงานฝั่งเบราว์เซอร์ จำค่าไว้ในเครื่อง
     _v = format(abs(hash(_UI_JS)) % 10 ** 8, "x")          # เปลี่ยนพจนานุกรมแล้วเบราว์เซอร์จะใช้โค้ดใหม่ทันที
     ui_js = ("(window.BlingUI_" + _v + "=window.BlingUI_" + _v + "||new Function(decodeURIComponent(escape(atob('" + base64.b64encode(_UI_JS.encode("utf-8")).decode()
@@ -3891,7 +3970,7 @@ def app(db=None):
         nav_items.append(b_)
         if k_ == "over":
             nav_items.append(sub_box)
-    rail = W.VBox(logo_w + nav_items + [ctrl])
+    rail = W.VBox([rail_tog] + logo_w + nav_items + [ctrl])
     rail.add_class("ppm-rail")
     main = W.VBox([head, holder])
     main.add_class("ppm-main")
