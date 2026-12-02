@@ -637,6 +637,88 @@ def chart12(h):
     return "".join(o)
 
 
+def chart_stock12(h):
+    """หลักฐานของค้าง: สต็อกต้นเดือน (แท่งอ่อน) เทียบยอดขาย (แท่งเข้ม) 12 เดือน + เส้นประ = ระดับที่ควรมี"""
+    m = h["m"]
+    months = list(range(m - 11, m + 1))
+    qty = [(_normal_qty_month(h["sales"][x]) if x in h["sales"] else 0) for x in months]
+    stock = [h["stock"].get(x) for x in months]
+    if stock[-1] is None:               # เดือนล่าสุดยังไม่มีสต็อกต้นเดือน ใช้ของในคลังวันนี้แทน
+        stock[-1] = h["stock_qty"]
+    stock = [None if s is None else float(s) for s in stock]
+    should = (_f(h["should_have_month"]) or 0) * (_f(h["normal_qty"]) or 0)
+    W, H, L, T, B = 860, 230, 40, 30, 40
+    top = max([s or 0 for s in stock] + qty + [should, 1]) * 1.15
+    sy = lambda v: H - B - (H - T - B) * v / top  # noqa: E731
+    step = (W - L - 10) / 12
+    bw = step * .34
+    o = [f'<svg class="pc" viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="สต็อกเทียบยอดขาย 12 เดือน">'
+         '<style>.pc text{font-family:inherit}</style>'
+         '<text x="0" y="14" font-size="14" font-weight="600" fill="#1A1A1A">ของในคลัง เทียบ ยอดขาย 12 เดือน (ชิ้น)</text>'
+         f'<text x="{W}" y="14" font-size="11.5" text-anchor="end" fill="#4A4848">■ อ่อน = ของในคลังต้นเดือน · ■ เข้ม = ขายได้'
+         + (f' · --- ควรมี {should:,.0f} ชิ้น' if should else "") + '</text>']
+    for i, (mo, q, s) in enumerate(zip(months, qty, stock)):
+        x = L + step * i + step * .14
+        sv = s or 0
+        o.append(f'<g><title>{_e(_mon(mo))} : ของในคลัง {"–" if s is None else f"{s:,.0f}"} ชิ้น · ขาย {q:,.0f} ชิ้น</title>'
+                 f'<rect x="{x:.1f}" y="{sy(sv):.1f}" width="{bw:.1f}" height="{H - B - sy(sv):.1f}" rx="4" fill="#9CC3E6"/>'
+                 f'<rect x="{x + bw + 3:.1f}" y="{sy(q):.1f}" width="{bw:.1f}" height="{H - B - sy(q):.1f}" rx="4" fill="#111"/>'
+                 f'<text x="{x + bw:.1f}" y="{sy(sv) - 5:.1f}" font-size="11" text-anchor="middle">{"–" if s is None else f"{s:,.0f}"}</text>'
+                 f'<text x="{x + bw:.1f}" y="{H - B + 16}" font-size="11" text-anchor="middle" fill="#4A4848">'
+                 f'{_mon(mo, i in (0, 2) or mo % 12 == 0)}</text></g>')
+    if should:
+        o.append(f'<line x1="{L}" x2="{W - 10}" y1="{sy(should):.1f}" y2="{sy(should):.1f}" stroke="#AE3636" '
+                 'stroke-dasharray="6 4" pointer-events="none"/>')
+    o.append('</svg>')
+    return "".join(o)
+
+
+DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ยอดตก", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง"}
+
+
+def evidence(h):
+    """Boss: บอกว่าอยู่กลุ่มไหน ต้องเห็นหลักฐานของกลุ่มนั้นก่อนอย่างอื่น
+    ขายดี/ยอดตก/ขายน้อย = กราฟยอดขาย 12 เดือน · ของค้าง = กราฟของในคลังเทียบยอดขาย
+    คืน (html, ใช้กราฟยอดขายไปแล้วหรือไม่)"""
+    d = h.get("decision")
+    if d not in DEC_LABEL:
+        return "", False
+    m = h["m"]
+    normal, cover, should = _f(h["normal_qty"]) or 0, _f(h["cover_month"]), _f(h["should_have_month"]) or 0
+    stock, rep = _f(h["stock_qty"]) or 0, _f(h["repeat_qty"]) or 0
+    recent = sum(_normal_qty_month(h["sales"][x]) if x in h["sales"] else 0 for x in range(m - 2, m + 1)) / 3
+    n = int(h["peer_n"] or 0) + 1
+    rank = f'{int(h["rank_qty"])} / {n:,}' if h.get("rank_qty") else "–"
+    cov = "–" if cover is None else f"{cover:,.1f} เดือน"
+    if d == "ดัน":
+        tiles = [("ขายปกติ", f"{normal:,.1f} ชิ้น/เดือน", "ตัดเดือนที่สูงหรือต่ำผิดปกติออกแล้ว"),
+                 ("อันดับในหมวด", rank, f"เทียบรุ่นที่คล้ายกันในกลุ่ม {h['peer_name']}"),
+                 ("ของพอขาย", cov, f"ควรมีอย่างน้อย {should:,.1f} เดือน" + (" · เสี่ยงขาด" if cover is not None and cover < should else ""))]
+        chart, used = chart12(h), True
+    elif d == "จับตา":
+        drop = (1 - recent / normal) * 100 if normal else 0
+        tiles = [("3 เดือนล่าสุด", f"{recent:,.1f} ชิ้น/เดือน", f"ปกติ {normal:,.1f} ชิ้น/เดือน"),
+                 ("ยอดหายไป", f"{drop:,.0f}%", "เทียบกับยอดปกติของตัวเอง"),
+                 ("ของในคลัง + รอเข้า", f"{stock:,.0f} + {rep:,.0f} ชิ้น", "ถ้ายอดไม่กลับมา ของจะกลายเป็นของค้าง")]
+        chart, used = chart12(h), True
+    elif d == "หยุด":
+        tiles = [("อันดับในหมวด", rank, f"รั้งท้ายเมื่อเทียบรุ่นที่คล้ายกันในกลุ่ม {h['peer_name']}"),
+                 ("ขายปกติ", f"{normal:,.1f} ชิ้น/เดือน", f"3 เดือนล่าสุด {recent:,.1f} ชิ้น/เดือน"),
+                 ("ของในคลัง", f"{stock:,.0f} ชิ้น", f"พอขาย {cov}")]
+        chart, used = chart12(h), True
+    else:
+        val = stock * (_f(h["price"]) or 0)
+        times = f" = {cover / should:,.1f} เท่าของที่ควรมี" if cover is not None and should else ""
+        tiles = [("ของในคลัง", f"{stock:,.0f} ชิ้น", f"มูลค่าตามราคาป้ายราว ฿{val:,.0f}"),
+                 ("พอขายอีก", cov, f"ควรมี {should:,.1f} เดือน{times}"),
+                 ("ขายปกติ", f"{normal:,.1f} ชิ้น/เดือน", f"3 เดือนล่าสุด {recent:,.1f} ชิ้น/เดือน")]
+        chart, used = chart_stock12(h), False
+    tl = "".join(f'<div class="ev-t"><div class="ev-k">{_e(k)}</div><div class="ev-v">{_e(v)}</div>'
+                 f'<div class="ev-s">{_e(s)}</div></div>' for k, v, s in tiles)
+    return (f'<section class="pz-ev ev-{_e(d)}"><h3>ทำไมอยู่กลุ่ม {_e(DEC_LABEL[d])}</h3>'
+            f'<div class="ev-tiles">{tl}</div><div class="ev-chart">{chart}</div></section>'), used
+
+
 # ---------------- หน้าต่างทั้งหมด ----------------
 def _status_editor(current_status, status_action):
     status_editor = ""
@@ -778,7 +860,9 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
               "this.classList.add('on');d.querySelectorAll('.pz-p').forEach(function(p){p.style.display='none'});"
               "d.querySelector('.pz-p-'+this.dataset.k).style.display='block';")
     tabbar = "".join(f'<button class="pz-t {"on" if k == "ov" else ""}" data-k="{k}" onclick="{tab_js}">{t}</button>' for k, t in tabs)
-    ov = f'<div class="qgrid q3">{"".join(_card(c) for c in cards3)}</div><div class="ppm-card">{chart12(h)}</div>'
+    ev_html, ev_used_sales = evidence(h)
+    ov = (f'<div class="qgrid q3">{"".join(_card(c) for c in cards3)}</div>'
+          + ("" if ev_used_sales else f'<div class="ppm-card">{chart12(h)}</div>'))
     keep_html = f'<div class="qgrid q-keep">{_card(cc["ควรขายต่อไหม"])}</div>'
     panes = (f'<div class="pz-p pz-p-ov">{ov}</div><div class="pz-p pz-p-star" style="display:none">{keep_html}{tab_stars(h, peers)}</div>'
              f'<div class="pz-p pz-p-br" style="display:none">{tab_branch(h)}</div>'
@@ -792,7 +876,7 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
              + ('<span class="dchip" style="color:#AE3636;border-color:#E8C4C4">⚠️ ข้อมูลจริง</span>' if real else ""))
     right = (f'<section class="pz-v"><div class="stars big">{_stars(h["stars"])}</div><div><div class="dverdict">{_e(h["headline"])}</div>'
              f'<div class="dsum">{_e(sumline)}</div><div class="muted small">{_e(story)}</div></div></section>'
-             f'<div class="dacts">{acts}</div><div class="pz-tabs">{tabbar}<span class="muted small" style="margin-left:auto">'
+             f'{ev_html}<div class="dacts">{acts}</div><div class="pz-tabs">{tabbar}<span class="muted small" style="margin-left:auto">'
              f'ข้อมูลถึง {_mon(h["m"])}</span></div>{panes}')
     return _detail_shell(chips, left, right, close_attr)
 
@@ -888,6 +972,14 @@ CSS = """
 .pz .sp .w{font-weight:600;color:#5E544C}
 .pz .note{margin-top:10px;background:#F4EEE6;border-radius:10px;padding:8px 10px;font-size:12.5px;color:#5E544C}
 .pz-fb{background:#FFFDF9;border-top:1px solid #E6DDD1;padding:14px 16px}
+/* หลักฐานของกลุ่ม (อยู่ใต้คำตัดสินทันที) */
+.pz .pz-ev{background:#FFFDF9;border:1px solid #E6DDD1;border-left:4px solid var(--ev,#3B302A);border-radius:16px;padding:12px 16px;margin-bottom:10px}
+.pz .pz-ev h3{font-size:15px;margin:0 0 8px}
+.pz .ev-ดัน{--ev:#16A34A}.pz .ev-จับตา{--ev:#F59E0B}.pz .ev-หยุด{--ev:#EF4444}.pz .ev-เคลียร์{--ev:#0EA5E9}
+.pz .ev-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.pz .ev-t{background:#F7F2EA;border-radius:12px;padding:8px 12px}
+.pz .ev-k{font-size:12px;color:#9A8F84}.pz .ev-v{font-size:18px;font-weight:700}.pz .ev-s{font-size:12px;color:#5E544C}
+@media (max-width:980px){.pz .ev-tiles{grid-template-columns:1fr}}
 </style>
 """
 

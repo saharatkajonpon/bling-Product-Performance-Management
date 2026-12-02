@@ -27,6 +27,22 @@ class DB:
     def __init__(self, engine=None):
         self.engine = (engine or CFG.get("DB_ENGINE", "mysql")).lower()
         self.conn = None
+        self._trace = None      # (thread id, [(sql, params)]) ตอนเปิดจดคำสั่งเขียน ไว้โชว์ว่า "บันทึกลง SQL จริง"
+
+    # ---------------- จดคำสั่งที่เขียนลงฐาน (ใช้โชว์หลักฐานตอนบันทึก) ----------------
+    def start_trace(self):
+        import threading
+        self._trace = (threading.get_ident(), [])
+
+    def stop_trace(self):
+        t, self._trace = self._trace, None
+        return t[1] if t else []
+
+    def _note(self, sql, params):
+        if self._trace:
+            import threading
+            if threading.get_ident() == self._trace[0]:
+                self._trace[1].append((sql, tuple(params)))
 
     # ---------------- เชื่อมต่อ ----------------
     def connect(self, create_db=False):
@@ -80,6 +96,7 @@ class DB:
     def execute(self, sql, params=()):
         cur = self.conn.cursor()
         cur.execute(self._p(sql), params)
+        self._note(sql, params)
         n = cur.rowcount
         cur.close()
         self.conn.commit()
@@ -90,6 +107,8 @@ class DB:
             return 0
         cur = self.conn.cursor()
         cur.executemany(self._p(sql), rows)
+        for r in rows:
+            self._note(sql, r)
         cur.close()
         self.conn.commit()
         return len(rows)

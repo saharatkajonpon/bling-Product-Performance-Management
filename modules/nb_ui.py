@@ -1790,6 +1790,18 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .gp-foot{gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap;overflow:visible !important}
 .gp-foot>.widget-html:nth-child(2){flex:1}
 .gp-ok{color:#15803D;font-size:13px}.gp-err{color:#B91C1C;font-size:13px}
+/* หลักฐานว่าอัปเดตใน SQL จริง (แสดงหลังกดบันทึก / เพิ่มงาน / ลบงาน) */
+.gp-proof{margin-top:12px;border:1px solid #BBF7D0;background:#F0FDF4;border-radius:12px;padding:10px 14px;font-size:13px}
+.gp-proof summary{cursor:pointer;font-weight:600;color:#166534}
+.gp-proof-s{margin-top:10px}
+.gp-proof pre{margin:6px 0;padding:8px 10px;background:#0F172A;color:#E2E8F0;border-radius:8px;font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto}
+.gp-proof-t{border-collapse:collapse;font-size:12px;margin-top:4px;width:100%}
+.gp-proof-t th,.gp-proof-t td{border:1px solid #BBF7D0;padding:4px 8px;text-align:left;vertical-align:top}
+.gp-proof-t th{background:#DCFCE7}
+.ppm-shell.theme-dark .gp-proof{background:#0F2A1A;border-color:#1F5132}
+.ppm-shell.theme-dark .gp-proof summary{color:#86EFAC}
+.ppm-shell.theme-dark .gp-proof-t th{background:#14351F}
+.ppm-shell.theme-dark .gp-proof-t th,.ppm-shell.theme-dark .gp-proof-t td{border-color:#1F5132}
 .gp-page{gap:14px}
 @media (max-width:1100px){.gp-grid{grid-template-columns:1fr}}
 .ppm-rail .ppm-subnav-box{gap:2px;margin:4px 0 8px 18px;padding-left:10px;border-left:2px solid var(--pearl-line)}
@@ -3373,8 +3385,9 @@ def app(db=None):
     gp_plan_msg = W.HTML()
     gp_add_row = W.HBox([gp_new, gp_add])
     gp_add_row.add_class("gp-add-row")
+    gp_plan_proof = W.HTML()
     gp_plan_card = W.VBox([W.HTML('<h3 class="gp-h">Action Plan</h3>' + GP_MAX_BTN),
-                           gp_plan, gp_add_row, gp_plan_msg])
+                           gp_plan, gp_add_row, gp_plan_msg, gp_plan_proof])
     gp_plan_card.add_class("gp-card")
     gp_tbl_head, gp_pg, gp_msg = W.HTML(), W.HTML(), W.HTML()
     gp_rows = W.VBox()
@@ -3383,7 +3396,8 @@ def app(db=None):
     gp_save = pill("บันทึก ACTION / NOTE", "dark")
     gp_foot = W.HBox([gp_save, gp_msg, gp_prev, gp_pg, gp_next])
     gp_foot.add_class("gp-foot")
-    gp_tbl = W.VBox([gp_tbl_head, gp_rows, gp_foot])
+    gp_proof = W.HTML()
+    gp_tbl = W.VBox([gp_tbl_head, gp_rows, gp_foot, gp_proof])
     gp_tbl.add_class("gp-card")
     gp_tbl.add_class("gp-tbl-card")
     gp_left, gp_right = W.VBox([gp_insight, gp_chart]), W.VBox([gp_plan_card, gp_tbl])
@@ -3400,6 +3414,43 @@ def app(db=None):
 
     def _gp_alert(t):
         return f'<span role="alert" class="gp-err">{_e(str(t))}</span>'
+
+    # หลักฐานว่า "บันทึกลง SQL จริง" (อาจารย์ถามตอนเดโม): 1) คำสั่งที่ส่งไปฐาน 2) SELECT อ่านกลับจากฐานใหม่ 3) จดลงไฟล์ log
+    def _inline_sql(sql, params):
+        from modules.textlog import _sql_value
+        parts = sql.split("?")
+        out = parts[0]
+        for i, p in enumerate(parts[1:]):
+            out += (_sql_value(params[i]) if i < len(params) else "?") + p
+        return out
+
+    def _sql_proof(stmts, check_sql, check_params, log_action, log_detail):
+        from modules.textlog import log as _log
+        try:
+            _log(log_action, log_detail)
+            logged = True
+        except OSError:
+            logged = False
+        shown = [_inline_sql(s, p) for s, p in stmts[:6]]
+        if len(stmts) > 6:
+            shown.append(f"-- … และอีก {len(stmts) - 6:,} คำสั่ง")
+        sent = ";\n".join(shown)
+        rows = _DB.query(check_sql, check_params)
+        if rows:
+            cols = list(rows[0].keys())
+            tbl = ('<table class="gp-proof-t"><tr>' + "".join(f"<th>{_e(c)}</th>" for c in cols) + "</tr>"
+                   + "".join("<tr>" + "".join(f"<td>{_e('' if r[c] is None else str(r[c]))}</td>" for c in cols) + "</tr>"
+                             for r in rows[:10]) + "</table>")
+        else:
+            tbl = '<div class="muted small">ไม่พบแถว = ลบออกจากฐานแล้ว</div>'
+        eng = "MySQL" if _DB.engine == "mysql" else "SQLite (ฐานทดสอบ)"
+        where = f'{eng} · ฐาน {_e(CFG.get("DB_NAME", ""))}' if _DB.engine == "mysql" else eng
+        return ('<details class="gp-proof" open><summary>✓ บันทึกลงฐานข้อมูลแล้ว · ดูหลักฐานว่าอัปเดตใน SQL จริง</summary>'
+                f'<div class="gp-proof-s"><b>1) คำสั่งที่โปรแกรมส่งไปที่ {where}</b><pre>{_e(sent)};</pre></div>'
+                '<div class="gp-proof-s"><b>2) อ่านกลับจากฐานตอนนี้ (SELECT ใหม่ ไม่ใช่ค่าที่ค้างบนจอ)</b>'
+                f'<pre>{_e(_inline_sql(check_sql, check_params))};</pre>{tbl}</div>'
+                + ('<div class="gp-proof-s muted small">3) จดลงไฟล์ logs/activity_log.txt แล้ว</div>' if logged else "")
+                + '</details>')
 
     def gp_render_plan():
         d = plan_state["dec"]
@@ -3457,19 +3508,32 @@ def app(db=None):
         if not edits:
             gp_msg.value = '<span class="muted small">ไม่มีรายการที่เปลี่ยน</span>'
             return True
+        _DB.start_trace()
         try:
             GP.save_products(_DB, plan_state["dec"], edits)
         except ValueError as ex:
+            _DB.stop_trace()
             _DB.conn.rollback()
             gp_msg.value = _gp_alert(ex)
             return False
         except Exception:
+            _DB.stop_trace()
             _DB.conn.rollback()
             gp_msg.value = _gp_alert("บันทึกไม่สำเร็จ ลองอีกครั้ง")
             return False
+        stmts = _DB.stop_trace()
         for pid, a, n in edits:
             plan_state["orig"][pid] = (a.strip(), n.strip())
         gp_msg.value = f'<span role="status" class="gp-ok">บันทึกแล้ว {len(edits):,} รายการ</span>'
+        pids = [pid for pid, _a, _n in edits]
+        g = GP.GROUP_KEY[plan_state["dec"]]
+        try:
+            gp_proof.value = _sql_proof(
+                stmts, "SELECT group_key, product_id, action_text, note, updated_at FROM group_product_action "
+                       f"WHERE group_key = ? AND product_id IN ({','.join('?' * len(pids))})", [g] + pids,
+                "บันทึก ACTION/NOTE", f"กลุ่ม {g} · {len(edits)} รายการ · {', '.join(pids[:10])}")
+        except Exception:
+            gp_proof.value = ""
         return True
 
     def gp_turn(step):
@@ -3477,29 +3541,48 @@ def app(db=None):
             plan_state["page"] = min(max(0, plan_state["page"] + step), plan_state["pages"] - 1)
             gp_render_table()
 
-    def gp_add_task(_=None):
+    def _plan_proof(stmts, action, key, text):
+        g = GP.GROUP_KEY[plan_state["dec"]]
         try:
-            GP.add_custom(_DB, plan_state["dec"], gp_new.value)
+            gp_plan_proof.value = _sql_proof(
+                stmts, "SELECT group_key, task_key, note FROM overview_action_plan WHERE group_key = ? AND task_key = ?",
+                [g, key], action, f"กลุ่ม {g} · {key} · {text[:80]}")
+        except Exception:
+            gp_plan_proof.value = ""
+
+    def gp_add_task(_=None):
+        text = gp_new.value
+        _DB.start_trace()
+        try:
+            key = GP.add_custom(_DB, plan_state["dec"], text)
         except ValueError as ex:
+            _DB.stop_trace()
             gp_plan_msg.value = _gp_alert(ex)
             return
         except Exception:
+            _DB.stop_trace()
             _DB.conn.rollback()
             gp_plan_msg.value = _gp_alert("เพิ่มงานไม่สำเร็จ ลองอีกครั้ง")
             return
+        stmts = _DB.stop_trace()
         gp_new.value = ""
         gp_plan_msg.value = '<span role="status" class="gp-ok">เพิ่มงานแล้ว · เลือกใช้ในคอลัมน์ ACTION ได้</span>'
         gp_render_plan()
+        _plan_proof(stmts, "เพิ่มงาน Action Plan", key, text.strip())
 
     def gp_del(key):
+        _DB.start_trace()
         try:
             GP.delete_custom(_DB, plan_state["dec"], key)
         except Exception:
+            _DB.stop_trace()
             _DB.conn.rollback()
             gp_plan_msg.value = _gp_alert("ลบงานไม่สำเร็จ")
             return
+        stmts = _DB.stop_trace()
         gp_plan_msg.value = '<span role="status" class="gp-ok">ลบงานแล้ว</span>'
         gp_render_plan()
+        _plan_proof(stmts, "ลบงาน Action Plan", key, "")
 
     gp_add.on_click(gp_add_task)
     gp_save.on_click(gp_save_rows)
@@ -3518,7 +3601,7 @@ def app(db=None):
         plan_state.update(dec=decision, page=0, fields={}, orig={})
         go("grp")
         head.value = head_html("grp").replace("<h1>กลุ่มสินค้า</h1>", f"<h1>{_e(_dl(decision))}</h1>", 1)
-        gp_msg.value = gp_plan_msg.value = ""
+        gp_msg.value = gp_plan_msg.value = gp_proof.value = gp_plan_proof.value = ""
         try:
             GP.ensure_tables(_DB)
             n, facts, rec = GP.insight(_DB, m, decision, SCOPE_SQL)
