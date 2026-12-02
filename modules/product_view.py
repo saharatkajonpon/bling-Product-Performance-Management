@@ -93,6 +93,11 @@ def _normal_qty_month(r):
     return max(float(r["qty"] or 0) - float(r["project_qty"] or 0), 0)
 
 
+def _total_qty_month(r):
+    """ยอดขายทั้งหมดของเดือน (รวมงานโครงการ) = ฐานเดียวกับยอดเฉลี่ย/ยอด 3 เดือนใน SQL"""
+    return float((r or {}).get("qty") or 0)
+
+
 # ---------------- การ์ดคำถาม (แท็บภาพรวม) ----------------
 def card_compare(h):
     sq = _f(h["score_qty"]) or 0
@@ -157,36 +162,35 @@ def _potential(h):
     for i in range(len(months) - 2):
         win = months[i:i + 3]
         if all((h["stock"].get(x) or 0) > 0 for x in win):
-            avg = sum(_normal_qty_month(h["sales"][x]) if x in h["sales"] else 0 for x in win) / 3
+            avg = sum(_total_qty_month(h["sales"].get(x)) for x in win) / 3
             best = avg if best is None or avg > best else best
     return best
 
 
 def card_real_sales(h):
-    m = h["m"]
     normal = _f(h["normal_qty"]) or 0
-    recent = sum(_normal_qty_month(h["sales"][x]) if x in h["sales"] else 0 for x in range(m - 2, m + 1)) / 3
+    recent = _f(h.get("qty3")) or 0          # ตัวเลขเดียวกับที่ SQL ใช้ตัดสินกลุ่ม
     pot = _potential(h)
     stock_low = (_f(h["stock_qty"]) or 0) <= max(normal, 1) * 1
     if normal == 0:
-        sub = "ยังไม่มียอดขายปกติ"
+        sub = "ยังไม่มียอดขาย"
     elif recent < normal * 0.7 and stock_low:
-        sub = "ช่วงนี้ยอดลดเพราะของเหลือน้อย ไม่ใช่ลูกค้าไม่ซื้อ"
+        sub = "ช่วงนี้ขายได้น้อยลงเพราะของเหลือน้อย ไม่ใช่ลูกค้าไม่ซื้อ"
     elif recent < normal * 0.7:
-        sub = f"ช่วงนี้ขายได้เดือนละ {recent:.1f} ชิ้น จากปกติ {normal:.1f} ชิ้น ทั้งที่มีของ"
+        sub = f"3 เดือนหลังนี้ขายได้เดือนละ {_q(recent)} ชิ้น จากเดิมเฉลี่ย {_q(normal)} ชิ้น ทั้งที่มีของ"
     elif recent > normal * 1.3:
-        sub = "ช่วงนี้ขายดีกว่าปกติ"
+        sub = "3 เดือนหลังนี้ขายได้ดีกว่าค่าเฉลี่ย"
     else:
-        sub = "ยอดช่วงนี้ใกล้เคียงค่าปกติ"
+        sub = "3 เดือนหลังนี้ขายได้ใกล้เคียงค่าเฉลี่ย"
     if pot and pot > normal * 1.2:
-        sub += " · ถ้ามีของพอ ขายได้มากกว่าค่าปกติ"
-    vals = [("ตอนมีของพอ", pot), ("ค่าปกติ", normal), ("3 เดือนนี้", recent)]
+        sub += " · ช่วงที่มีของครบ เคยขายได้มากกว่านี้"
+    vals = [("ช่วงขายดีสุด", pot), ("เฉลี่ย 12 เดือน", normal), ("3 เดือนหลังนี้", recent)]
     top = max([v or 0 for _, v in vals] + [1])
-    vis = "".join(f'<div class="rk"><span>{lb}</span><i class="bar"><i class="fill {"dark" if lb == "ค่าปกติ" else ""}" '
-                  f'style="width:{100 * (v or 0) / top:.0f}%"></i></i><b>{"–" if v is None else f"{v:.1f}"}</b></div>' for lb, v in vals)
-    why = ("ค่าปกติ = ยอด 12 เดือน ตัดเดือนสูงสุดและต่ำสุดแล้วเฉลี่ย · ตอนมีของพอ = เฉลี่ย 3 เดือนติดกันที่สูงที่สุดในช่วงที่มีของ "
-           "· ไม่นับยอด Project")
-    return ("ขายได้จริงเดือนละเท่าไหร่", f"ปกติ {normal:.1f} ชิ้น/เดือน", "", sub, vis, why)
+    vis = "".join(f'<div class="rk"><span>{lb}</span><i class="bar"><i class="fill {"dark" if lb == "เฉลี่ย 12 เดือน" else ""}" '
+                  f'style="width:{100 * (v or 0) / top:.0f}%"></i></i><b>{"–" if v is None else _q(v)}</b></div>' for lb, v in vals)
+    why = ("หน่วย = ชิ้นต่อเดือน · เฉลี่ย 12 เดือน = ไม่นับเดือนที่ขายได้มากสุดและน้อยสุดอย่างละ 1 เดือน "
+           "· ช่วงขายดีสุด = 3 เดือนติดกันที่ขายได้มากที่สุดตอนที่มีของในคลัง · รวมยอดงานโครงการ")
+    return ("ขายได้จริงเดือนละเท่าไหร่", f"เฉลี่ย {_q(normal)} ชิ้น/เดือน", "", sub, vis, why)
 
 
 def card_stuck(h):
@@ -197,35 +201,38 @@ def card_stuck(h):
     if h["status"] == "ORDER" and stock <= 0:
         ans, tone, sub = "ไม่ค้าง", "ok", "สินค้าสั่งผลิตตามออเดอร์ ไม่ต้องเก็บของ"
     elif stock <= 0:
-        ans, tone, sub = "ไม่ค้าง · ของหมด", "", ("รอของเข้า " + _n(rep) + " ชิ้น") if rep > 0 else "ไม่มีของรอเข้า"
+        ans, tone, sub = "ไม่ค้าง · ของหมด", "", ("มีของที่สั่งไว้ยังไม่เข้า " + _n(rep) + " ชิ้น") if rep > 0 else "ไม่มีของที่สั่งไว้"
     elif ended:
         ans, tone, sub = "ค้าง", "bad", f"เลิกขายแล้วแต่ยังเหลือ {_n(stock)} ชิ้น ต้องระบาย"
     elif cover is None or normal == 0:
-        ans, tone, sub = "ค้างจริง", "bad", f"มีของ {_n(stock)} ชิ้น แต่ไม่มียอดขายปกติ"
+        ans, tone, sub = "ค้างจริง", "bad", f"มีของ {_n(stock)} ชิ้น แต่ 12 เดือนนี้ขายไม่ได้เลย"
     elif (h["lifecycle"] == "หยุดขาย" or str(h["headline"]).startswith("หยุดขาย")) and stock > 0:
         ans, tone, sub = "ค้างจริง", "bad", f"ไม่มียอดขาย 6 เดือน ทั้งที่มีของ {_n(stock)} ชิ้น"
     elif cover > 12:
         stock_only = stock / normal
         if rep > 0 and stock_only <= 12:
-            ans, tone, sub = "ค้างเพราะของที่สั่งรอเข้า", "wait", f"ของในคลังพอดี แต่มีของรอเข้าอีก {_n(rep)} ชิ้น"
+            ans, tone, sub = "ค้างเพราะของที่สั่งไว้", "wait", f"ของในคลังพอดี แต่ยังมีของที่สั่งไว้ยังไม่เข้าอีก {_n(rep)} ชิ้น"
         else:
-            ans, tone, sub = "ค้างจริง", "bad", f"ของพอขายอีก {cover:.1f} เดือน (เกิน 12 เดือน) มากกว่าที่ควรมีราว {cover / should:.1f} เท่า" if should else f"ของพอขายอีก {cover:.1f} เดือน"
+            ans, tone, sub = "ค้างจริง", "bad", (f"ถ้าขายเท่าเดิม ต้องใช้ {_q(cover)} เดือนกว่าจะขายหมด (เกิน 12 เดือน) "
+                                                 f"มากกว่าที่ควรมี {_q(cover / should)} เท่า" if should else
+                                                 f"ถ้าขายเท่าเดิม ต้องใช้ {_q(cover)} เดือนกว่าจะขายหมด")
     elif should and cover > should * 1.5:
-        ans, tone, sub = "ของเยอะ แต่ยังไม่ค้าง", "wait", f"มีของมากกว่าที่ควรมีราว {cover / should:.1f} เท่า (ยังไม่เกิน 12 เดือน)"
+        ans, tone, sub = "ของเยอะ แต่ยังไม่ค้าง", "wait", f"มีของมากกว่าที่ควรมี {_q(cover / should)} เท่า (แต่ขายหมดได้ภายใน 12 เดือน)"
     elif cover < lead:
-        ans, tone, sub = "ไม่ค้าง · ของน้อย", "wait", "ของน้อยกว่าเวลาที่ใช้สั่งของ อาจขาด"
+        ans, tone, sub = "ไม่ค้าง · ของน้อย", "wait", "ของที่มีขายหมดก่อนของล็อตใหม่จะผลิตเสร็จ อาจขาด"
     elif should and cover < should:
-        ans, tone, sub = "ไม่ค้าง · ของใกล้หมด", "wait", f"ของพอขาย {cover:.1f} เดือน น้อยกว่าที่ควรมี {should:.1f} เดือน"
+        ans, tone, sub = "ไม่ค้าง · ของใกล้หมด", "wait", f"ของที่มีขายได้อีก {_q(cover)} เดือน น้อยกว่าที่ควรมี ({_q(should)} เดือน)"
     else:
         ans, tone, sub = "ไม่ค้าง", "ok", "มีของพอดีกับเวลาที่ใช้สั่งของ"
     top = max(cover or 0, should, 1) * 1.15
     vis = ""
     if cover is not None and normal > 0:
-        vis = (f'<div class="rk"><span>พอขาย</span><i class="bar"><i class="fill {tone}" style="width:{100 * cover / top:.0f}%"></i>'
-               f'<i class="mark" style="left:{100 * should / top:.0f}%" title="ควรมี"></i></i><b>{cover:.1f} ด.</b></div>'
-               f'<div class="muted small">ขีดดำ = ควรมี {should:.1f} เดือน</div>')
-    why = (f"ในคลัง {_n(stock)} + รอเข้า {_n(rep)} ชิ้น · ขายปกติ {normal:.1f} ชิ้น/เดือน · ควรมี {should:.1f} เดือน "
-           f"(รอผลิต {lead:.0f} + เผื่อตามเกรดสินค้า {buf:.1f}) · ถือว่าค้างเมื่อพอขายเกิน 12 เดือน")
+        vis = (f'<div class="rk"><span>ขายได้อีก</span><i class="bar"><i class="fill {tone}" style="width:{100 * cover / top:.0f}%"></i>'
+               f'<i class="mark" style="left:{100 * should / top:.0f}%" title="ควรมี"></i></i><b>{_q(cover)} เดือน</b></div>'
+               f'<div class="muted small">ขีดดำ = ควรมีพอขาย {_q(should)} เดือน</div>')
+    why = (f"ของในคลัง {_n(stock)} ชิ้น ÷ ขายได้เฉลี่ย {_q(normal)} ชิ้น/เดือน = ขายได้อีก {_q(cover or 0)} เดือน "
+           f"(ยังไม่รวมของที่สั่งไว้ยังไม่เข้า {_n(rep)} ชิ้น) · ควรมีพอขาย {_q(should)} เดือน "
+           f"= เวลาสั่งผลิต {_q(lead)} เดือน + เผื่อตามเกรดสินค้า {_q(buf)} เดือน · ถือว่าค้างเมื่อต้องใช้เกิน 12 เดือนกว่าจะขายหมด")
     return ("ของค้างจริงไหม", ans, tone, sub, vis, why)
 
 
@@ -238,8 +245,8 @@ def _price_answer(h):
         return ("ยังบอกไม่ได้", "",
                           f"ยังไม่เคยขายต่ำกว่าราคาปกติ ฿{own:,.0f} เกิน 20% · ถ้าต้องระบาย ให้ลองลดแล้ววัดผล")
     if qd >= 1.2 * qn:
-        return "มีผล", "ok", f"เดือนที่ลดเกิน 20% ขายได้ {qd:.1f} ชิ้น/ด. · เดือนปกติ {qn:.1f} ชิ้น/ด."
-    return "ไม่ค่อยมีผล", "wait", f"เดือนที่ลดเกิน 20% ขายได้ {qd:.1f} ชิ้น/ด. · เดือนปกติ {qn:.1f} ชิ้น/ด. ไม่ต่างกันมาก"
+        return "มีผล", "ok", f"เดือนที่ลดราคาเกิน 20% ขายได้ {_q(qd)} ชิ้น/เดือน · เดือนที่ไม่ลด {_q(qn)} ชิ้น/เดือน"
+    return "ไม่ค่อยมีผล", "wait", f"เดือนที่ลดราคาเกิน 20% ขายได้ {_q(qd)} ชิ้น/เดือน · เดือนที่ไม่ลด {_q(qn)} ชิ้น/เดือน ไม่ต่างกันมาก"
 
 
 def card_price(h):
@@ -302,24 +309,24 @@ def card_reorder(h):
     if h["status"] == "ORDER":
         return ("ต้องสั่งเพิ่มเมื่อไหร่", "สั่งผลิตตามออเดอร์", "", "ไม่ต้องเก็บของล่วงหน้า", "", "")
     if normal == 0:
-        return ("ต้องสั่งเพิ่มเมื่อไหร่", "ยังไม่ต้องสั่ง", "", "ไม่มียอดขายปกติ", "", "")
+        return ("ต้องสั่งเพิ่มเมื่อไหร่", "ยังไม่ต้องสั่ง", "", "12 เดือนนี้ยังขายไม่ได้", "", "")
     if h["decision"] == "เคลียร์":
         return ("ต้องสั่งเพิ่มเมื่อไหร่", "ยังไม่สั่ง", "wait", "ระบายของที่ค้างก่อน แล้วค่อยดูใหม่", "",
-                f"คำแนะนำตอนนี้คือ เคลียร์ · ของพอขาย {_n(h['cover_month'], 1)} เดือน")
+                f"อยู่กลุ่มของค้าง · ของที่มีขายได้อีก {_q(h['cover_month'] or 0)} เดือน")
     if h["decision"] == "หยุด" or h["keep_selling"] == "พิจารณาเลิก":
-        return ("ต้องสั่งเพิ่มเมื่อไหร่", "ไม่แนะนำให้สั่งเพิ่ม", "bad", "ขายได้น้อยกว่ารุ่นที่คล้ายกัน (คำแนะนำ หยุด)", "",
+        return ("ต้องสั่งเพิ่มเมื่อไหร่", "ไม่แนะนำให้สั่งเพิ่ม", "bad", "ขายได้น้อยกว่ารุ่นที่คล้ายกัน (อยู่กลุ่มขายน้อย)", "",
                 "ถ้าทีมเห็นว่ายังควรขาย แจ้งในช่องความเห็นด้านล่าง")
     left = (stock + rep - rp) / normal
     if left <= 0:
-        ans, tone, sub = "ถึงเวลาสั่งแล้ว", "bad", f"ของในคลัง + รอเข้า เหลือ {_n(stock + rep)} ชิ้น ต่ำกว่าจุดสั่ง"
+        ans, tone, sub = "ถึงเวลาสั่งแล้ว", "bad", f"ของที่มี + ของที่สั่งไว้ยังไม่เข้า รวม {_n(stock + rep)} ชิ้น ต่ำกว่าจุดที่ต้องสั่ง"
     else:
-        ans, tone, sub = f"อีก {left:.1f} เดือน", "ok" if left > 1 else "wait", f"สั่งเมื่อของเหลือ {_n(rp)} ชิ้น"
+        ans, tone, sub = f"อีก {_q(left)} เดือน", "ok" if left > 1 else "wait", f"สั่งเมื่อของเหลือ {_n(rp)} ชิ้น (รวมของที่สั่งไว้ยังไม่เข้า)"
     total = max(stock + rep, rp, 1) * 1.1
-    vis = (f'<div class="rk"><span>มี</span><i class="bar"><i class="fill" style="width:{100 * (stock + rep) / total:.0f}%"></i>'
+    vis = (f'<div class="rk"><span>มีทั้งหมด</span><i class="bar"><i class="fill" style="width:{100 * (stock + rep) / total:.0f}%"></i>'
            f'<i class="mark" style="left:{100 * rp / total:.0f}%"></i></i><b>{_n(stock + rep)}</b></div>'
-           f'<div class="muted small">ขีดดำ = จุดสั่ง {_n(rp)} ชิ้น</div>')
-    why = (f"จุดสั่ง = ขายปกติ {normal:.1f}/เดือน × ควรมี {should:.1f} เดือน (รอผลิต {lead:.0f} เดือน + ของเผื่อ) "
-           f"· มี = ในคลัง {_n(stock)} + รอเข้า {_n(rep)}")
+           f'<div class="muted small">ขีดดำ = ถึงตรงนี้ต้องสั่ง ({_n(rp)} ชิ้น)</div>')
+    why = (f"จุดที่ต้องสั่ง = ขายได้เฉลี่ย {_q(normal)} ชิ้น/เดือน × ควรมีพอขาย {_q(should)} เดือน (สั่งผลิตใช้เวลา {_q(lead)} เดือน + เผื่อ) "
+           f"· มีทั้งหมด = ของในคลัง {_n(stock)} + ของที่สั่งไว้ยังไม่เข้า {_n(rep)}")
     return ("ต้องสั่งเพิ่มเมื่อไหร่", ans, tone, sub, vis, why)
 
 
@@ -332,10 +339,10 @@ def card_keep(h):
     falling = h["lifecycle"] in ("ลดลง",) or ks == "ไปต่อแบบระวัง" and stars >= 4
     crash = h["lifecycle"] == "ยอดตกแรง" or str(h["headline"]).startswith("3 ด. ล่าสุด ยอดตกแรง")
     checks = [(h["label"] != "เลิกขายแล้ว", "ยังไม่เลิกขาย"),
-              (not crash, "3 เดือนล่าสุด ยอดไม่ตกแรงทั้งที่มีของ"),
+              (not crash, "3 เดือนหลังนี้ ยอดไม่ตกแรง (ตอนที่มีของขาย)"),
               (stars >= 4, f"ขายได้ดีในกลุ่ม (ได้ {stars} ดาว · ต้อง 4 ดาวขึ้นไป)"),
-              (not falling, "ยอด 6 เดือนล่าสุดไม่ได้ลดมากกว่ารุ่นที่คล้ายกันเกิน 40 จุด"),
-              (cover is None or cover <= 12, "ของในคลังไม่เกิน 12 เดือน" + (f" (พอขาย {cover:.1f} เดือน)" if cover is not None else ""))]
+              (not falling, "6 เดือนหลังนี้ ยอดไม่ได้ลดลงหนักกว่ารุ่นที่คล้ายกัน"),
+              (cover is None or cover <= 12, "ของที่มีขายหมดได้ภายใน 12 เดือน" + (f" (ใช้ {_q(cover)} เดือน)" if cover is not None else ""))]
     vis = "".join(f'<div class="ck {"y" if ok else "n"}">{"✓" if ok else "✕"} {_e(t)}</div>' for ok, t in checks)
     sub = "ระบบช่วยชี้ ทีมเป็นคนตัดสิน"
     why = ("ตรวจตามลำดับ: ไม่ผ่านข้อ 1 = เลิกขายแล้ว · ข้อ 2 = ต้องจับตา · ข้อ 3 ได้ 3 ดาว = ไปต่อแบบระวัง, 2 ดาวลงมา = พิจารณาเลิก "
@@ -375,8 +382,8 @@ def card_dcf(h, d):
            f'{d["avg_qty"]:.1f} ชิ้น/เดือน</div>')
     why = ("คิดแบบหน้า DC Forecast: Demand นับเดือนที่ขายได้ใน 12 เดือน (ของใหม่ไม่เกิน 360 วัน = New) · "
            "Class เทียบยอดเฉลี่ยกับรุ่นในหมวดและช่วงราคาเดียวกัน ตัวที่รวมกันทำยอด 51% แรก = A, ถึง 21% = B, ที่เหลือ = C · "
-           "เส้นในกราฟแสดงยอดขายปกติซึ่งตัดเดือนสูงสุดและต่ำสุดเมื่อมีข้อมูลครบ 12 เดือน · "
-           "สต็อก = (ในคลัง + รอเข้า) ÷ ยอดขายปกติ เทียบกับเวลาสั่งผลิต + ของเผื่อ · คำนวณใหม่ทุกครั้งที่โหลดข้อมูล")
+           "เส้นประในกราฟ = ขายได้เฉลี่ยต่อเดือน (ไม่นับเดือนที่ขายได้มากสุดและน้อยสุด) · "
+           "สถานะของ = (ของในคลัง + ของที่สั่งไว้ยังไม่เข้า) ÷ ยอดขายเฉลี่ย เทียบกับเวลาสั่งผลิต + ของเผื่อ · คำนวณใหม่ทุกครั้งที่โหลดข้อมูล")
     return ("Class · Demand · สต็อก", ans, tone, sub, vis, why)
 
 
@@ -458,7 +465,7 @@ def _peer_dialog(h, peers):
         '<form method="dialog" class="peer-title"><h3>อันดับสินค้าในกลุ่ม</h3><button autofocus>ปิด</button></form>'
         f'<p>{_e(h["peer_name"])} · {len(peers):,} รุ่นในรายการ</p><p class="muted">{_e(help_text)}</p>'
         '<div class="peer-scroll"><table class="t"><thead><tr><th>รหัส</th><th>สินค้า</th>'
-        f'<th>อันดับทำเงิน</th><th>ยอดขายปกติ/เดือน (บาท)</th>{margin_columns}</tr></thead>'
+        f'<th>อันดับทำเงิน</th><th>ขายได้เฉลี่ย/เดือน (บาท)</th>{margin_columns}</tr></thead>'
         f'<tbody>{"".join(rows)}</tbody></table></div></dialog>'
     )
 
@@ -478,7 +485,7 @@ def tab_stars(h, peers=()):
     parts += [("ขายออกเร็ว", 20, h["score_speed"],
                "ของหมด วัดไม่ได้ ไม่นับเรื่องนี้" if h["score_speed"] is None else
                f"ของที่มีพอขายอีก {_n(h['cover_month'], 1)} เดือน"),
-              ("ขายทุกเดือน", 10, h["score_steady"], "เดือนที่ขายได้ครึ่งหนึ่งของยอดปกติขึ้นไป · ไม่นับเดือนที่ของหมด")]
+              ("ขายทุกเดือน", 10, h["score_steady"], "นับเดือนที่ขายได้อย่างน้อยครึ่งหนึ่งของค่าเฉลี่ย · ไม่นับเดือนที่ของหมด")]
     good = [n for n, _, s_, _ in parts if s_ is not None and float(s_) >= 60]
     bad = [n for n, _, s_, _ in parts if s_ is not None and float(s_) < 40]
     words = {"ทำเงิน": ("ทำเงินได้มาก", "ทำเงินได้น้อย"), "กำไร": ("กำไรดี", "กำไรน้อย"),
@@ -604,10 +611,12 @@ def tab_life(h):
 def chart12(h):
     m = h["m"]
     months = list(range(m - 11, m + 1))
-    qty = [(_normal_qty_month(h["sales"][x]) if x in h["sales"] else 0) for x in months]
+    # แท่ง = ยอดขายทั้งหมด (ฐานเดียวกับเส้นค่าเฉลี่ยและการจัดกลุ่มใน SQL)
+    qty = [_total_qty_month(h["sales"].get(x)) for x in months]
+    proj = [float((h["sales"].get(x) or {}).get("project_qty") or 0) for x in months]
     stock = [h["stock"].get(x) for x in months]
     normal = _f(h["normal_qty"]) or 0
-    W, H, L, T, B = 860, 230, 40, 30, 52
+    W, H, L, T, B = 860, 230, 46, 30, 52
     top = max(qty + [normal, 1]) * 1.2
     sy = lambda v: H - B - (H - T - B) * v / top  # noqa: E731
     step = (W - L - 10) / 12
@@ -615,11 +624,13 @@ def chart12(h):
     o = [f'<svg class="pc" viewBox="0 0 {W} {H}" width="100%"><style>.pc text{{font-family:inherit}}'
          '.pc .b:hover rect.v{opacity:.7}.pc .tip{opacity:0;pointer-events:none}.pc .b:hover .tip{opacity:1}</style>'
          f'<text x="0" y="14" font-size="14" font-weight="600" fill="#1A1A1A">ยอดขาย 12 เดือน (ชิ้น)</text>'
-         f'<text x="{W}" y="14" font-size="11.5" text-anchor="end" fill="#4A4848">■ 3 เดือนล่าสุด · --- ปกติ {normal:.1f}/เดือน</text>']
-    for i, (mo, q, s) in enumerate(zip(months, qty, stock)):
+         f'<text x="{W}" y="14" font-size="11.5" text-anchor="end" fill="#4A4848">แท่งดำ = 3 เดือนหลังนี้ · '
+         f'เส้นประ = ขายได้เฉลี่ย {_q(normal)} ชิ้น/เดือน</text>']
+    for i, (mo, q, s, pj) in enumerate(zip(months, qty, stock, proj)):
         x = L + step * i + (step - bw) / 2
         c = "#111" if i >= 9 else "#D6D3CE"
-        tip = f"{_mon(mo)} : ขาย {q:.0f} ชิ้น · สต็อกต้นเดือน {'–' if s is None else f'{float(s):.0f}'}"
+        tip = (f"{_mon(mo)} : ขาย {q:.0f} ชิ้น" + (f" (งานโครงการ {pj:.0f})" if pj else "")
+               + f" · ของในคลังต้นเดือน {'–' if s is None else f'{float(s):.0f}'}")
         tw = 12 + 6.6 * len(tip)
         tx = min(max(x + bw / 2 - tw / 2, 2), W - tw - 2)
         ty = max(sy(q) - 40, 0)
@@ -633,7 +644,7 @@ def chart12(h):
                  f'<text x="{tx + tw / 2:.0f}" y="{ty + 16:.0f}" font-size="12" fill="#fff" text-anchor="middle">{_e(tip)}</text></g></g>')
     if normal:
         o.append(f'<line x1="{L}" x2="{W - 10}" y1="{sy(normal):.1f}" y2="{sy(normal):.1f}" stroke="#8A8785" stroke-dasharray="5 4" pointer-events="none"/>')
-    o.append(f'<text x="0" y="{H - 6}" font-size="11" fill="#8A8785">สต็อก</text></svg>')
+    o.append(f'<text x="0" y="{H - 6}" font-size="10.5" fill="#8A8785">ในคลัง</text></svg>')
     return "".join(o)
 
 
@@ -641,7 +652,7 @@ def chart_stock12(h):
     """หลักฐานของค้าง: สต็อกต้นเดือน (แท่งอ่อน) เทียบยอดขาย (แท่งเข้ม) 12 เดือน + เส้นประ = ระดับที่ควรมี"""
     m = h["m"]
     months = list(range(m - 11, m + 1))
-    qty = [(_normal_qty_month(h["sales"][x]) if x in h["sales"] else 0) for x in months]
+    qty = [_total_qty_month(h["sales"].get(x)) for x in months]
     stock = [h["stock"].get(x) for x in months]
     if stock[-1] is None:               # เดือนล่าสุดยังไม่มีสต็อกต้นเดือน ใช้ของในคลังวันนี้แทน
         stock[-1] = h["stock_qty"]
@@ -655,8 +666,8 @@ def chart_stock12(h):
     o = [f'<svg class="pc" viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="สต็อกเทียบยอดขาย 12 เดือน">'
          '<style>.pc text{font-family:inherit}</style>'
          '<text x="0" y="14" font-size="14" font-weight="600" fill="#1A1A1A">ของในคลัง เทียบ ยอดขาย 12 เดือน (ชิ้น)</text>'
-         f'<text x="{W}" y="14" font-size="11.5" text-anchor="end" fill="#4A4848">■ อ่อน = ของในคลังต้นเดือน · ■ เข้ม = ขายได้'
-         + (f' · --- ควรมี {should:,.0f} ชิ้น' if should else "") + '</text>']
+         f'<text x="{W}" y="14" font-size="11.5" text-anchor="end" fill="#4A4848">แท่งฟ้า = ของในคลังต้นเดือน · แท่งดำ = ขายได้'
+         + (f' · เส้นแดง = ควรมีแค่ {should:,.0f} ชิ้น' if should else "") + '</text>']
     for i, (mo, q, s) in enumerate(zip(months, qty, stock)):
         x = L + step * i + step * .14
         sv = s or 0
@@ -676,6 +687,29 @@ def chart_stock12(h):
 DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ยอดตก", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง"}
 
 
+def _q(v):
+    """ตัวเลขอ่านง่าย: 10 ขึ้นไปไม่มีทศนิยม · น้อยกว่า 10 มีทศนิยม 1 ตำแหน่ง (ตัด .0 ทิ้ง)"""
+    v = float(v or 0)
+    if abs(v) >= 10:
+        return f"{v:,.0f}"
+    s = f"{v:.1f}"
+    return s[:-2] if s.endswith(".0") else s
+
+
+WATCH_WHY = {"crash": "ยอดขาย 3 เดือนหลังนี้ตกแรง ทั้งที่มีของขาย",
+             "yoy": "ขายดีในกลุ่ม แต่ยอดลดลงจากปีก่อนมากกว่ารุ่นที่คล้ายกัน",
+             "mid": "ขายได้ระดับกลาง ยังไม่ดีพอจะดัน และไม่แย่จนต้องหยุด"}
+
+
+def watch_reason(h):
+    """เหตุผลที่อยู่กลุ่มจับตา ตามลำดับเดียวกับ sql/14_health.sql"""
+    if h.get("lifecycle") == "ยอดตกแรง" or str(h.get("headline") or "").startswith("3 ด. ล่าสุด ยอดตกแรง"):
+        return "crash"
+    if int(h.get("stars") or 0) >= 4:
+        return "yoy"
+    return "mid"
+
+
 def evidence(h):
     """Boss: บอกว่าอยู่กลุ่มไหน ต้องเห็นหลักฐานของกลุ่มนั้นก่อนอย่างอื่น
     ขายดี/ยอดตก/ขายน้อย = กราฟยอดขาย 12 เดือน · ของค้าง = กราฟของในคลังเทียบยอดขาย
@@ -683,39 +717,58 @@ def evidence(h):
     d = h.get("decision")
     if d not in DEC_LABEL:
         return "", False
-    m = h["m"]
+    # ใช้ตัวเลขชุดเดียวกับที่ SQL ใช้ตัดสินกลุ่ม (product_health) เพื่อให้การ์ด = หน้ากลุ่ม = เหตุผลที่จัดกลุ่ม
     normal, cover, should = _f(h["normal_qty"]) or 0, _f(h["cover_month"]), _f(h["should_have_month"]) or 0
     stock, rep = _f(h["stock_qty"]) or 0, _f(h["repeat_qty"]) or 0
-    recent = sum(_normal_qty_month(h["sales"][x]) if x in h["sales"] else 0 for x in range(m - 2, m + 1)) / 3
+    recent = _f(h.get("qty3")) or 0
+    lead = _f(h.get("lead_time_month")) or 0
     n = int(h["peer_n"] or 0) + 1
-    rank = f'{int(h["rank_qty"])} / {n:,}' if h.get("rank_qty") else "–"
-    cov = "–" if cover is None else f"{cover:,.1f} เดือน"
+    peer = h.get("peer_name") or "หมวดเดียวกัน"
+    rank = f'ที่ {int(h["rank_qty"])} จาก {n:,} รุ่น' if h.get("rank_qty") else "–"
+    rank_s = f"เทียบกับรุ่นที่คล้ายกัน ({peer}) · ที่ 1 = ขายได้มากที่สุด"
+    avg_k, avg_s = "ขายได้เฉลี่ยต่อเดือน", "เฉลี่ย 12 เดือน ไม่นับเดือนที่ขายได้มากหรือน้อยผิดปกติ"
+    should_s = f"ควรมีพอขายอย่างน้อย {_q(should)} เดือน" + (f" (สั่งผลิตใช้เวลา {_q(lead)} เดือน + เผื่อ)" if lead else "")
+    left = "ของหมดแล้ว" if stock <= 0 else ("–" if cover is None else f"{_q(cover)} เดือน")
     if d == "ดัน":
-        tiles = [("ขายปกติ", f"{normal:,.1f} ชิ้น/เดือน", "ตัดเดือนที่สูงหรือต่ำผิดปกติออกแล้ว"),
-                 ("อันดับในหมวด", rank, f"เทียบรุ่นที่คล้ายกันในกลุ่ม {h['peer_name']}"),
-                 ("ของพอขาย", cov, f"ควรมีอย่างน้อย {should:,.1f} เดือน" + (" · เสี่ยงขาด" if cover is not None and cover < should else ""))]
+        short = stock <= 0 or (cover is not None and cover < should)
+        tiles = [(avg_k, f"{_q(normal)} ชิ้น", avg_s),
+                 ("อันดับยอดขาย", rank, rank_s),
+                 ("ของที่มี ขายได้อีก", left, should_s + (" → ของไม่พอ ต้องสั่งเพิ่ม" if short else ""))]
         chart, used = chart12(h), True
     elif d == "จับตา":
-        drop = (1 - recent / normal) * 100 if normal else 0
-        tiles = [("3 เดือนล่าสุด", f"{recent:,.1f} ชิ้น/เดือน", f"ปกติ {normal:,.1f} ชิ้น/เดือน"),
-                 ("ยอดหายไป", f"{drop:,.0f}%", "เทียบกับยอดปกติของตัวเอง"),
-                 ("ของในคลัง + รอเข้า", f"{stock:,.0f} + {rep:,.0f} ชิ้น", "ถ้ายอดไม่กลับมา ของจะกลายเป็นของค้าง")]
+        # กลุ่มนี้มี 3 เหตุผล (sql/14_health.sql): ยอดตกแรง · ดาวดีแต่ยอดลดจากปีก่อน · ขายได้ระดับกลาง (3 ดาว)
+        why_k = watch_reason(h)
+        drop = _f(h.get("drop3_pct")) or 0
+        onhand = ("ของที่มี + ของที่สั่งไว้ยังไม่เข้า", f"{stock:,.0f} + {rep:,.0f} ชิ้น", "ถ้ายอดไม่กลับมา ของชุดนี้จะค้าง")
+        if why_k == "crash":
+            tiles = [("3 เดือนหลังนี้ ขายได้เฉลี่ย", f"{_q(recent)} ชิ้น/เดือน", f"จากเดิมขายได้เฉลี่ย {_q(normal)} ชิ้น/เดือน"),
+                     ("ยอดขายลดลง", f"{drop:,.0f}%", "เทียบกับที่สินค้านี้เคยขายได้เอง ทั้งที่มีของขาย"), onhand]
+        elif why_k == "yoy":
+            t, g = _f(h.get("trend_pct")) or 0, _f(h.get("group_trend_pct"))
+            tiles = [("6 เดือนหลังนี้ เทียบช่วงเดียวกันปีก่อน", f"ลดลง {abs(t):,.0f}%" if t < 0 else f"{t:+,.0f}%",
+                      "รุ่นที่คล้ายกัน " + ("–" if g is None else f"{g:+,.0f}%") + " → ลดลงมากกว่าตลาด"),
+                     (avg_k, f"{_q(normal)} ชิ้น", f"3 เดือนหลังนี้ เฉลี่ย {_q(recent)} ชิ้น/เดือน"), onhand]
+        else:
+            tiles = [("อันดับยอดขาย", rank, f"อยู่กลางกลุ่มรุ่นที่คล้ายกัน ({peer}) ได้ {int(h.get('stars') or 0)} ดาว"),
+                     (avg_k, f"{_q(normal)} ชิ้น", f"3 เดือนหลังนี้ เฉลี่ย {_q(recent)} ชิ้น/เดือน"),
+                     ("ของที่มีอยู่ในคลัง", f"{stock:,.0f} ชิ้น", "ขายได้อีก " + left if stock > 0 else left)]
         chart, used = chart12(h), True
     elif d == "หยุด":
-        tiles = [("อันดับในหมวด", rank, f"รั้งท้ายเมื่อเทียบรุ่นที่คล้ายกันในกลุ่ม {h['peer_name']}"),
-                 ("ขายปกติ", f"{normal:,.1f} ชิ้น/เดือน", f"3 เดือนล่าสุด {recent:,.1f} ชิ้น/เดือน"),
-                 ("ของในคลัง", f"{stock:,.0f} ชิ้น", f"พอขาย {cov}")]
+        tiles = [("อันดับยอดขาย", rank, rank_s.replace("ที่ 1 = ขายได้มากที่สุด", "อยู่ท้ายกลุ่ม")),
+                 (avg_k, f"{_q(normal)} ชิ้น", f"3 เดือนหลังนี้ เฉลี่ย {_q(recent)} ชิ้น/เดือน"),
+                 ("ของที่มีอยู่ในคลัง", f"{stock:,.0f} ชิ้น", "ขายหมดใน " + left if stock > 0 and cover is not None else "")]
         chart, used = chart12(h), True
     else:
         val = stock * (_f(h["price"]) or 0)
-        times = f" = {cover / should:,.1f} เท่าของที่ควรมี" if cover is not None and should else ""
-        tiles = [("ของในคลัง", f"{stock:,.0f} ชิ้น", f"มูลค่าตามราคาป้ายราว ฿{val:,.0f}"),
-                 ("พอขายอีก", cov, f"ควรมี {should:,.1f} เดือน{times}"),
-                 ("ขายปกติ", f"{normal:,.1f} ชิ้น/เดือน", f"3 เดือนล่าสุด {recent:,.1f} ชิ้น/เดือน")]
+        times = f" → มีเกินมา {cover / should:,.1f} เท่า" if cover is not None and should else ""
+        tiles = [("ของที่มีอยู่ในคลัง", f"{stock:,.0f} ชิ้น", f"คิดเป็นเงินราว ฿{val:,.0f} (ตามราคาป้าย)"),
+                 ("ถ้าขายเท่าเดิม ต้องใช้เวลาขายหมด", left, f"ปกติควรมีของแค่ {_q(should)} เดือน{times}"),
+                 (avg_k, f"{_q(normal)} ชิ้น", f"3 เดือนหลังนี้ เฉลี่ย {_q(recent)} ชิ้น/เดือน")]
         chart, used = chart_stock12(h), False
     tl = "".join(f'<div class="ev-t"><div class="ev-k">{_e(k)}</div><div class="ev-v">{_e(v)}</div>'
                  f'<div class="ev-s">{_e(s)}</div></div>' for k, v, s in tiles)
-    return (f'<section class="pz-ev ev-{_e(d)}"><h3>ทำไมอยู่กลุ่ม {_e(DEC_LABEL[d])}</h3>'
+    reason = f'<p class="ev-why">{_e(WATCH_WHY[watch_reason(h)])}</p>' if d == "จับตา" else ""
+    return (f'<section class="pz-ev ev-{_e(d)}"><h3>ทำไมสินค้านี้อยู่กลุ่ม “{_e(DEC_LABEL[d])}”</h3>{reason}'
             f'<div class="ev-tiles">{tl}</div><div class="ev-chart">{chart}</div></section>'), used
 
 
@@ -744,7 +797,7 @@ def _delete_editor(db, pid, delete_attr):
     from modules.crud import child_counts
     counts = child_counts(db, pid)
     names = {"sales_month": "ยอดขายรายเดือน", "sales_branch_month": "ยอดขายรายสาขา", "stock_month": "สต็อกย้อนหลัง",
-             "stock_now": "สต็อกวันนี้", "display_branch": "ตัวโชว์", "repeat_order": "Repeat", "promo_price": "ราคาโปร",
+             "stock_now": "สต็อกวันนี้", "display_branch": "ตัวโชว์", "repeat_order": "ของที่สั่งไว้ (Repeat)", "promo_price": "ราคาโปร",
              "team_feedback": "ความเห็น", "product_cost": "ต้นทุน", "product_health": "ผลวิเคราะห์",
              "product_action": "งานที่แนะนำ"}
     shown = [f"{names[t]} {n:,} แถว" for t, n in counts.items() if t in names]
@@ -791,7 +844,7 @@ def _pending_details(db, pid, thumb, close_attr, status_action, notice, delete_a
     left = (f'<div class="dimg">{thumb(pid, item["product_name"], 230)}</div>'
             f'<div class="muted small">{_e(pid)}</div><div class="dname">{_e(item["product_name"])}</div>'
             f'<div class="dprice">฿{_n(item["price"])}</div><p>{_e(category)}</p>'
-            f'<p>ในคลัง {_n(item["stock"])} ชิ้น · รอเข้า {_n(item["inbound"])} ชิ้น</p>'
+            f'<p>ในคลัง {_n(item["stock"])} ชิ้น · สั่งไว้ยังไม่เข้า {_n(item["inbound"])} ชิ้น</p>'
             + (f'<p role="status">{_e(notice)}</p>' if notice else "")
             + _status_editor(item["status"], status_action) + _delete_editor(db, pid, delete_attr))
     right = ('<div class="ppm-card"><h3>รอคำนวณ</h3><p>บันทึกสินค้าแล้ว ผลวิเคราะห์และดาวจะขึ้นเมื่อคำนวณรอบถัดไป</p></div>'
@@ -828,9 +881,9 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
     acts = "".join(f'<div class="dact"><span class="no">{_e(a["priority_no"])}</span><div><div class="muted small">{_e(TEAM_LABELS.get(a["team"], a["team"]))}</div>'
                    f'<div>{_e(act_text(a))}</div></div></div>' for a in h["acts"]) or ""
     normal, cover = _f(h["normal_qty"]) or 0, _f(h["cover_month"])
-    sumline = (f"ขายราว {normal:.1f} ชิ้น/เดือน · " +
+    sumline = (f"ขายได้เฉลี่ย {_q(normal)} ชิ้น/เดือน · " +
                ("สั่งผลิตตามออเดอร์" if h["status"] == "ORDER" and (_f(h["stock_qty"]) or 0) <= 0 else
-                "ไม่มียอดขาย" if cover is None else f"หมดใน {cover:.1f} เดือน"))
+                "ไม่มียอดขาย" if cover is None else "ของหมดแล้ว" if (_f(h["stock_qty"]) or 0) <= 0 else f"ของที่มีขายได้อีก {_q(cover)} เดือน"))
     grade = h["blf_class"]                              # Class ที่ระบบคำนวณเอง
     sheet_grade = h.get("blf_class_sheet") or grade     # ค่าเดิมจากชีตบริษัท
     CLASS_TH = {"N": "N · สินค้าใหม่", "D": "D · ไม่มียอดขาย",
@@ -850,10 +903,10 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
             + "".join(f'<div class="row"><span>{_e(k)}</span><b>{_e(v)}</b></div>' for k, v in info)
             + (f'<p role="status">{_e(notice)}</p>' if notice else "")
             + status_editor + _delete_editor(db, pid, delete_attr)
-            + f'</div><div class="dinfo"><h4>สต็อก ณ {_e(now.get("updated_at") or "-")}</h4>'
+            + f'</div><div class="dinfo"><h4>ของในคลัง ณ {_e(now.get("updated_at") or "-")}</h4>'
             f'<div class="row"><span>ในคลัง</span><b>{_n(h["stock_qty"])} ชิ้น</b></div>'
             f'<div class="row"><span>ตัวโชว์</span><b>{_n(now.get("display_qty"))} ชิ้น</b></div>'
-            f'<div class="row"><span>รอเข้า (Repeat)</span><b>{_n(h["repeat_qty"])} ชิ้น</b></div></div>')
+            f'<div class="row"><span>สั่งไว้ ยังไม่เข้า</span><b>{_n(h["repeat_qty"])} ชิ้น</b></div></div>')
     tabs = [("ov", "▤ ภาพรวม"), ("star", "☆ ที่มาของดาว"), ("br", "🏬 สาขา"), ("life", "〽️ วงจรสินค้า"),
             ("repeat", "ประวัติการสั่งซื้อ")]
     tab_js = ("var d=this.closest('.pz');d.querySelectorAll('.pz-t').forEach(function(b){b.classList.remove('on')});"
@@ -953,7 +1006,7 @@ CSS = """
 .pz .qxh{font-size:12.5px;color:#9A8F84}.pz .qxh b{font-size:14px;color:#2E2622;margin-left:4px}
 .pz .qxh b.ok{color:#5B6B3A}.pz .qxh b.bad{color:#A44A3A}.pz .qxh b.wait{color:#B7791F}
 .pz .qxs{font-size:12.5px;color:#2E2622;margin:2px 0 4px}
-.pz .rk{display:grid;grid-template-columns:88px 1fr 70px;gap:8px;align-items:center;font-size:12.5px;margin:4px 0}
+.pz .rk{display:grid;grid-template-columns:104px 1fr 70px;gap:8px;align-items:center;font-size:12.5px;margin:4px 0}
 .pz .rk b{text-align:right;font-weight:600}
 .pz .bar{display:block;position:relative;height:8px;background:#EDE5DA;border-radius:99px}
 .pz .bar .fill{position:absolute;left:0;top:0;bottom:0;background:#C9C5BF;border-radius:99px}
@@ -975,6 +1028,7 @@ CSS = """
 /* หลักฐานของกลุ่ม (อยู่ใต้คำตัดสินทันที) */
 .pz .pz-ev{background:#FFFDF9;border:1px solid #E6DDD1;border-left:4px solid var(--ev,#3B302A);border-radius:16px;padding:12px 16px;margin-bottom:10px}
 .pz .pz-ev h3{font-size:15px;margin:0 0 8px}
+.pz .pz-ev .ev-why{margin:-4px 0 8px;font-size:13px;font-weight:600}
 .pz .ev-ดัน{--ev:#16A34A}.pz .ev-จับตา{--ev:#F59E0B}.pz .ev-หยุด{--ev:#EF4444}.pz .ev-เคลียร์{--ev:#0EA5E9}
 .pz .ev-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
 .pz .ev-t{background:#F7F2EA;border-radius:12px;padding:8px 12px}

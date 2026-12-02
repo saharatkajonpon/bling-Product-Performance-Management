@@ -43,7 +43,7 @@ DICT = {
     # หน้าสินค้า
     "ค้นหาชื่อ หรือรหัสสินค้า แล้วกด Enter": "Search name or product code, then Enter",
     "ยอดขายมากสุด": "Top sales", "ดาวมากสุด": "Most stars", "สต็อกมากสุด": "Most stock",
-    "ของพอขายนานสุด": "Longest stock cover", "ชื่อ ก–ฮ / A–Z": "Name A–Z", "ทั้งหมด": "All",
+    "ของค้างนานสุด": "Longest stock cover", "ของในคลังมากสุด": "Most stock", "ขายได้/เดือน": "Sales/mo", "ในคลัง": "In stock", "ขายหมดใน (เดือน)": "Cover (mo)", "ขายได้เฉลี่ย/เดือน": "Avg sales/mo", "ชื่อ ก–ฮ / A–Z": "Name A–Z", "ทั้งหมด": "All",
     "มีสต็อก": "In stock", "มีตัวโชว์": "On display", "มี Repeat": "Has repeat order", "มีโปรโมชั่น": "On promotion",
     "แสดงทั้งหมด (รวมที่ไม่มีของ)": "Show all (incl. no stock)", "คำแนะนำ: ทั้งหมด": "Recommendation: all",
     "คำแนะนำ": "Recommendation", "ทุกหมวด": "All categories", "ทุกดาว": "All stars", "ล้างตัวกรอง": "Clear filters",
@@ -103,7 +103,7 @@ PATTERNS = [
     [r"^/เดือน$", "/month"],
     [r"^โชว์$", "Display"],
     [r"^โชว์ ([\d,]+)$", "Display $1"],
-    [r"^พอขาย (.+) ด\.$", "Covers $1 mo"],
+    [r"^พอขาย (.+) ด\.$", "Covers $1 mo"], [r"^ของที่มีขายได้อีก ([\d.,]+) เดือน$", "Stock covers $1 months"],
     [r"^ราคาโปร$", "Promo price"],
     [r"^% กำไร (.+)$", "Margin $1"],
     [r"^กำไร$", "Profit"],

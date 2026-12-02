@@ -461,8 +461,8 @@ def _prod_cards(rows):
             foot_r = f'กำไร <b>{gp:,.0f}</b>'
         else:
             cov = r.get("cover_month")
-            right = (f'<div class="pc-pl">ขาย / เดือน</div><div class="pc-v">{_n(r["normal_qty"], 1)}</div>'
-                     f'<div class="pc-sub">พอขาย {"–" if cov is None else _n(cov, 1)} ด.</div>')
+            right = (f'<div class="pc-pl">ขายได้เฉลี่ย/เดือน</div><div class="pc-v">{_n(r["normal_qty"], 1)}</div>'
+                     f'<div class="pc-sub">{"ยังไม่มียอดขาย" if cov is None else "ของหมดแล้ว" if (r.get("stock_qty") or 0) <= 0 else "ของที่มีขายได้อีก " + _n(cov, 1) + " เดือน"}</div>')
             foot_r = ""
         cat = " · ".join(x for x in [r.get("mch1_name"), r.get("mch_name")] if x)
         out.append(
@@ -623,7 +623,7 @@ def er_diagram():
 # สินค้าที่ "ต้องดูแล" = ACTIVE หรือ มีสต็อก / ตัวโชว์ / รีพีท (ตัดของที่ไม่มีอะไรให้ทำออกจากหน้าจอ)
 # ใช้แค่ตอนแสดงผล · การคำนวณดาวยังเทียบกับสินค้าทั้งหมดเหมือนเดิม · ต้อง JOIN stock_now sn
 SCOPE_SQL = "(p.status = 'ACTIVE' OR h.stock_qty > 0 OR COALESCE(sn.display_qty, 0) > 0 OR h.repeat_qty > 0)"
-SCOPE_NOTE = "นับเฉพาะตัวที่ยังขายอยู่ (ACTIVE) หรือยังมีของในคลัง / ตัวโชว์ / Repeat รอเข้า"
+SCOPE_NOTE = "นับเฉพาะตัวที่ยังขายอยู่ (ACTIVE) หรือยังมีของในคลัง / ตัวโชว์ / ของที่สั่งไว้ยังไม่เข้า"
 DEC_COLOR = {"ดัน": "#16A34A", "จับตา": "#F59E0B", "หยุด": "#EF4444", "เคลียร์": "#0EA5E9"}
 DEC_TEXT = {"ดัน": "#15803D", "จับตา": "#D97706", "หยุด": "#DC2626", "เคลียร์": "#0284C7"}
 # ปุ่ม [ ] มุมขวาบนของการ์ดในหน้ากลุ่ม: กดแล้วการ์ดขยายเต็มจอ กดอีกครั้งหรือ Esc เพื่อย่อกลับ (ทำงานฝั่งเบราว์เซอร์)
@@ -663,6 +663,12 @@ OVERVIEW_PLANS = {
 def _dl(d):
     """ชื่อคำแนะนำที่แสดงบนจอ"""
     return DEC_LABEL.get(d, d)
+
+
+def _m_now():
+    """เดือนผลวิเคราะห์ล่าสุด อ่านใหม่ทุกครั้ง ให้หน้ากลุ่มกับการ์ดสินค้าใช้เดือนเดียวกันเสมอ
+    (ถ้ามีการคำนวณใหม่ระหว่างเปิดแอป เช่น โหลดข้อมูลเดือนใหม่ หน้ากลุ่มจะไม่ค้างเดือนเก่า)"""
+    return _DB.one("SELECT MAX(as_of_month_no) AS m FROM product_health")["m"]
 
 
 def _donut_svg(items, center_n, center_label):
@@ -1001,6 +1007,9 @@ def _act_text(a):
     """ข้อความงาน + จำนวน เช่น 'สั่งเพิ่ม (ชิ้น)' + 12 -> 'สั่งเพิ่ม 12 ชิ้น'"""
     import re as _re
     t, q = _re.sub(r"\s*\(x[\d.]+\)", "", a["action_text"] or "").replace(">= ", "ตั้งแต่ "), a.get("action_qty")
+    # คำบนจอให้คนทั่วไปอ่านเข้าใจ (ข้อความในฐานยังเหมือนเดิม)
+    t = (t.replace("ลด Repeat", "ลดของที่สั่งไว้แต่ยังไม่เข้า").replace("ทบทวน Repeat ที่ยังไม่เข้า", "ทบทวนของที่สั่งไว้แต่ยังไม่เข้า")
+          .replace("ราคาที่ขายได้ปกติ", "ราคาที่เคยขายได้"))
 
     if q is not None and (t.endswith("(ชิ้น)") or t.endswith("(ตัว)")):
         unit = t[-5:-1] if t.endswith("(ชิ้น)") else "ตัว"
@@ -2544,7 +2553,7 @@ def app(db=None):
     f_star = W.Dropdown(options=[("ทุกดาว", 0), ("★★★ ขึ้นไป", 3), ("★★★★ ขึ้นไป", 4), ("★★★★★", 5)], value=0,
                         layout=W.Layout(width="130px"))
     SORTS = {"money": ("ยอดขายมากสุด", "h.normal_baht DESC"), "stars": ("ดาวมากสุด", "h.stars DESC, h.normal_baht DESC"),
-             "stock": ("สต็อกมากสุด", "h.stock_qty DESC"), "cover": ("ของพอขายนานสุด", "h.cover_month DESC"),
+             "stock": ("ของในคลังมากสุด", "h.stock_qty DESC"), "cover": ("ของค้างนานสุด", "h.cover_month DESC"),
              "name": ("ชื่อ ก–ฮ / A–Z", "p.product_name ASC")}
     f_sort = W.Dropdown(options=[("⇅ " + v[0], k) for k, v in SORTS.items()], value="money", layout=W.Layout(width="190px"))
     b_clear = W.Button(description="ล้างตัวกรอง", layout=W.Layout(width="auto"))
@@ -2663,9 +2672,9 @@ def app(db=None):
                             nm=f'<b>{_e(r["product_name"])}</b><div class="muted">{_e(r["product_id"])} · '
                                f'<span class="ppm-st">{_e(r["status"])}</span></div>', pr=price_cell(r)) for r in rows],
                       [("pic", "", str), ("product_name", "สินค้า", lambda v: v), ("decision", "คำแนะนำ", _pill),
-                       ("stars", "ดาว", lambda v: "—" if v is None else _stars(v)), ("price", "ราคา"), ("normal_qty", "ขาย/ด.", lambda v: _n(v, 1)),
-                       ("stock_qty", "สต็อก", lambda v: _n(v)), ("disp", "ตัวโชว์", lambda v: _n(v)),
-                       ("cov", "พอขาย (ด.)")],
+                       ("stars", "ดาว", lambda v: "—" if v is None else _stars(v)), ("price", "ราคา"), ("normal_qty", "ขายได้/เดือน", lambda v: _n(v, 1)),
+                       ("stock_qty", "ในคลัง", lambda v: _n(v)), ("disp", "ตัวโชว์", lambda v: _n(v)),
+                       ("cov", "ขายหมดใน (เดือน)")],
                       right=("price", "normal_qty", "stock_qty", "disp", "cov"), click=True,
                       sort=(sort["col"] or "", sort["desc"]), cell_override={"product_name": "nm", "price": "pr"}) + sql_box)
 
@@ -3454,7 +3463,7 @@ def app(db=None):
 
     def gp_render_plan():
         d = plan_state["dec"]
-        items = GP.plan_items(_DB, m, d, SCOPE_SQL)
+        items = GP.plan_items(_DB, _m_now(), d, SCOPE_SQL)
         custom = GP.custom_items(_DB, d)
         rows = [W.HTML(f'<div class="gp-item"><span class="gp-no">{i}</span><span class="gp-txt">{_e(t)}</span>'
                        f'<span class="gp-cnt">{n:,} รุ่น</span></div>') for i, (t, n) in enumerate(items, 1)]
@@ -3474,7 +3483,7 @@ def app(db=None):
 
     def gp_render_table():
         d = plan_state["dec"]
-        rows, total, n_pages = GP.products(_DB, m, d, SCOPE_SQL, plan_state["page"])
+        rows, total, n_pages = GP.products(_DB, _m_now(), d, SCOPE_SQL, plan_state["page"])
         plan_state["pages"] = n_pages
         gp_tbl_head.value = (f'<h3 class="gp-h">รายการสินค้าในกลุ่ม · {total:,} รุ่น</h3>{GP_MAX_BTN}'
                              f'<div class="muted small">{_e(GP.ORDER_NOTE[d])} · ACTION เลือกจาก Action Plan หรือพิมพ์เองได้ '
@@ -3604,8 +3613,8 @@ def app(db=None):
         gp_msg.value = gp_plan_msg.value = gp_proof.value = gp_plan_proof.value = ""
         try:
             GP.ensure_tables(_DB)
-            n, facts, rec = GP.insight(_DB, m, decision, SCOPE_SQL)
-            pts, cost = GP.trend(_DB, m, decision, SCOPE_SQL)
+            n, facts, rec = GP.insight(_DB, _m_now(), decision, SCOPE_SQL)
+            pts, cost = GP.trend(_DB, _m_now(), decision, SCOPE_SQL)
             gp_insight.value = (f'<div class="gp-card gp-ins" style="--plan-color:{DEC_COLOR[decision]}">'
                                 '<h3 class="gp-h">INSIGHT</h3>'
                                 f'<ul class="gp-facts">{"".join(f"<li>{x}</li>" for x in facts)}</ul>'
