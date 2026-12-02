@@ -26,11 +26,20 @@ ACTION_LABEL = [
     ("เทียบส่วนลดจริง", "เทียบส่วนลดจริงกับรุ่นที่คล้ายกัน"),
     ("แจ้งจัดซื้อ", "แจ้งจัดซื้อก่อนรับงานใหม่"),
 ]
-# ลำดับความสำคัญในตารางสินค้า
-ORDER = {"ดัน": "h.normal_baht DESC", "จับตา": "h.drop3_pct DESC",
-         "หยุด": "h.stock_qty * p.price DESC", "เคลียร์": "h.stock_qty * p.price DESC"}
-ORDER_NOTE = {"ดัน": "เรียงตามยอดขายต่อเดือน (มากไปน้อย)", "จับตา": "เรียงตามยอดที่ลดลงมากสุด",
-              "หยุด": "เรียงตามมูลค่าของในคลัง", "เคลียร์": "เรียงตามเงินที่จมอยู่ในของ (มูลค่าของในคลัง)"}
+# เกณฑ์เดียวกันสำหรับคำอธิบายและแถวแรกที่ทีมควรเปิด
+LOW_STOCK = "(h.stock_qty <= 0 OR (h.cover_month IS NOT NULL AND h.cover_month < h.should_have_month))"
+WATCH_CRASH = "(h.lifecycle = 'ยอดตกแรง' OR h.headline LIKE '3 ด. ล่าสุด ยอดตกแรง%')"
+ORDER = {
+    "ดัน": f"CASE WHEN {LOW_STOCK} THEN 0 ELSE 1 END, h.normal_baht DESC",
+    "จับตา": f"CASE WHEN {WATCH_CRASH} AND h.repeat_qty > 0 THEN 0 WHEN {WATCH_CRASH} THEN 1 ELSE 2 END, h.drop3_pct DESC",
+    "หยุด": "val DESC", "เคลียร์": "val DESC",
+}
+ORDER_NOTE = {
+    "ดัน": "เห็นรุ่นที่ของหมดหรืออาจไม่พอขายก่อน แล้วเรียงตามยอดขายต่อเดือน",
+    "จับตา": "เห็นรุ่นที่ยอดตกแรงและมีของสั่งรอเข้าก่อน",
+    "หยุด": "เริ่มจากรุ่นที่มีมูลค่าของในคลังสูงสุด",
+    "เคลียร์": "เริ่มระบายรุ่นที่มีมูลค่าของในคลังสูงสุด",
+}
 
 TABLE_SQL = """CREATE TABLE IF NOT EXISTS group_product_action (
     group_key   VARCHAR(16)   NOT NULL,
@@ -71,20 +80,31 @@ def _has_cost(db):
                 and (db.one("SELECT COUNT(*) AS n FROM product_cost WHERE coi > 0") or {}).get("n"))
 
 
-def _base(scope):
+def valuation(db):
+    """คืนฐานมูลค่าและตารางที่ใช้ร่วมกันทั้งภาพรวมและหน้ากลุ่ม"""
+    fallback = "COALESCE(cb.own_price, p.price)"
+    joins = " LEFT JOIN calc_price_now cb ON cb.product_id = h.product_id "
+    if _has_cost(db):
+        return f"CASE WHEN pc.coi > 0 THEN pc.coi ELSE {fallback} END", (
+            joins + "LEFT JOIN product_cost pc ON pc.product_id = h.product_id "), True
+    return fallback, joins, False
+
+
+def _base(scope, joins=""):
     return ("FROM product_health h JOIN product p ON p.product_id = h.product_id "
-            "LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
+            "LEFT JOIN stock_now sn ON sn.product_id = h.product_id " + joins +
             "WHERE h.as_of_month_no = ? AND " + scope)
 
 
 def stats(db, m, scope):
+    value, joins, _ = valuation(db)
     rows = db.query("SELECT h.decision, COUNT(*) AS n, SUM(h.normal_baht) AS sales, SUM(h.stock_qty) AS stock, "
-                    "SUM(h.stock_qty * p.price) AS val, AVG(h.drop3_pct) AS drop3, AVG(h.cover_month) AS cover, "
-                    "SUM(CASE WHEN h.cover_month < h.should_have_month THEN 1 ELSE 0 END) AS low, "
+                    f"SUM(h.stock_qty * ({value})) AS val, AVG(h.drop3_pct) AS drop3, AVG(h.cover_month) AS cover, "
+                    f"SUM(CASE WHEN {LOW_STOCK} THEN 1 ELSE 0 END) AS low, "
                     "SUM(CASE WHEN h.stock_qty <= 0 THEN 1 ELSE 0 END) AS out_n, "
                     "SUM(CASE WHEN h.stock_qty > 0 THEN 1 ELSE 0 END) AS has_stock, "
                     "SUM(CASE WHEN h.repeat_qty > 0 THEN 1 ELSE 0 END) AS rep_n, SUM(h.repeat_qty) AS rep_q "
-                    + _base(scope) + " AND h.decision IN ('ดัน','จับตา','หยุด','เคลียร์') GROUP BY h.decision", (m,))
+                    + _base(scope, joins) + " GROUP BY h.decision", (m,))
     return {r["decision"]: {k: (v or 0) for k, v in r.items()} for r in rows}
 
 
@@ -126,6 +146,8 @@ def insight(db, m, d, scope):
     sales_pct = 100 * f("sales") / all_sales
     val_pct = 100 * f("val") / all_val
     n_pct = 100 * n / all_n
+    value, joins, has_cost = valuation(db)
+    basis = "ต้นทุนเมื่อมีข้อมูล · ที่เหลือใช้ราคาขายประมาณ" if has_cost else "ประมาณจากราคาขาย"
     tr, _ = trend(db, m, d, scope, 6)
     last3 = sum(x["sales"] for x in tr[-3:])
     prev3 = sum(x["sales"] for x in tr[:3])
@@ -133,12 +155,12 @@ def insight(db, m, d, scope):
     chg_txt = (f"ยอดขายรวมทั้งกลุ่ม (บาท) 3 เดือนหลังนี้{'เพิ่มขึ้น' if chg >= 0 else 'ลดลง'} <b>{abs(chg):.0f}%</b> จาก 3 เดือนก่อนหน้านั้น"
                if chg is not None else "")
     if d == "ดัน":
-        facts = [f"กลุ่มนี้มี <b>{n:,} รุ่น</b> ({n_pct:.0f}% ของสินค้าที่ต้องดูแล) แต่ทำยอดขายได้ <b>{sales_pct:.0f}%</b> "
+        facts = [f"กลุ่มนี้มี <b>{n:,} รุ่น</b> ({n_pct:.0f}% ของรุ่นที่วิเคราะห์แล้ว) แต่ทำยอดขายได้ <b>{sales_pct:.0f}%</b> "
                  f"ของยอดขายทั้งหมด (ขายได้เฉลี่ย {_money(f('sales'))}/เดือน) เป็นกลุ่มที่สร้างรายได้หลัก",
-                 f"<b>{int(f('low')):,} รุ่น</b> มีของไม่พอขายถึงรอบผลิตถัดไป และ <b>{int(f('out_n')):,} รุ่น</b> ของหมดแล้ว "
-                 "ถ้าไม่เติมจะเสียยอดขายทันที", chg_txt]
-        rec = (f"สั่งเติมเฉพาะ {int(f('low')):,} รุ่นที่ของไม่พอขาย โดยเริ่มจากรุ่นที่ขายได้มากที่สุด "
-               "ไม่ต้องลดราคา และไม่ต้องสั่งเพิ่มทั้งกลุ่ม")
+                 f"<b>{int(f('low')):,} รุ่น</b> ของหมดหรือสต็อกต่ำกว่าระดับที่ควรมี (ในนี้ <b>{int(f('out_n')):,} รุ่น</b> ของหมดแล้ว) "
+                 "เช็กวันรับของที่สั่งไว้ก่อนตัดสินใจเติม", chg_txt]
+        rec = (f"เช็กวันรับของของ {int(f('low')):,} รุ่นที่เสี่ยงขาดก่อน เริ่มจากรุ่นที่ขายได้มากที่สุด "
+               "แล้วค่อยตัดสินใจว่าจะเร่งล็อตเดิมหรือสั่งเพิ่ม")
     elif d == "จับตา":
         # จับตามี 3 เหตุผล (ลำดับเดียวกับ sql/14_health.sql) แยกนับให้เห็นว่าไม่ใช่ทุกรุ่นที่ยอดตก
         w = db.one("SELECT SUM(CASE WHEN h.lifecycle = 'ยอดตกแรง' OR h.headline LIKE '3 ด. ล่าสุด ยอดตกแรง%' THEN 1 ELSE 0 END) AS crash, "
@@ -160,32 +182,41 @@ def insight(db, m, d, scope):
                "รุ่นขายได้ระดับกลาง: ยังไม่ต้องสั่งเพิ่ม ดูอีก 1 เดือนว่าจะขึ้นไปขายดีหรือลงไปขายน้อย")
     elif d == "หยุด":
         facts = [f"กลุ่มนี้มี <b>{n:,} รุ่น</b> แต่ทำยอดขายรวมแค่ <b>{sales_pct:.1f}%</b> ({_money(f('sales'))}/เดือน)",
-                 f"ยังมีของค้างใน <b>{int(f('has_stock')):,} รุ่น</b> รวม {_n(f('stock'))} ชิ้น ({_money(f('val'))})",
+                 f"ยังมีของค้างใน <b>{int(f('has_stock')):,} รุ่น</b> รวม {_n(f('stock'))} ชิ้น ({_money(f('val'))} · {basis})",
                  f"<b>{int(f('rep_n')):,} รุ่น</b> ยังมีของที่สั่งไว้แต่ยังไม่เข้า {_n(f('rep_q'))} ชิ้น ทั้งที่ขายไม่ออก" if f("rep_n") else "",
                  chg_txt]
         rec = "หยุดสั่งเพิ่มทุกรุ่นในกลุ่มนี้ ทบทวนของที่สั่งไว้แต่ยังไม่เข้า แล้วค่อยระบายของที่เหลือ หรือแทนด้วยรุ่นที่ขายดีกว่า"
     else:
         facts = [f"กลุ่มนี้มี <b>{n:,} รุ่น</b> ของในคลัง <b>{_n(f('stock'))} ชิ้น</b> มูลค่า <b>{_money(f('val'))}</b> "
-                 f"= {val_pct:.0f}% ของมูลค่าคลังทั้งหมด แต่ทำยอดขายแค่ {sales_pct:.0f}%",
+                 f"({basis}) = {val_pct:.0f}% ของมูลค่าคลังทั้งหมด แต่ทำยอดขายแค่ {sales_pct:.0f}%",
                  f"ถ้าขายเท่าเดิม ต้องใช้เวลาเฉลี่ย <b>{f('cover'):.0f} เดือน</b> กว่าจะขายหมด เงินจมอยู่ในของ", chg_txt]
-        top = db.query("SELECT h.stock_qty * p.price AS v " + _base(scope) + " AND h.decision = ? ORDER BY v DESC LIMIT 20",
+        top = db.query(f"SELECT h.stock_qty * ({value}) AS v " + _base(scope, joins)
+                       + " AND h.decision = ? ORDER BY v DESC, h.product_id LIMIT 20",
                        (m, d))
         top_pct = 100 * sum(float(r["v"] or 0) for r in top) / (f("val") or 1)
-        rec = (f"ระบายจากรุ่นที่เงินจมมากที่สุดก่อน 20 รุ่นแรกคิดเป็น {top_pct:.0f}% ของมูลค่าของค้างทั้งกลุ่ม "
+        rec = (f"ระบายจากรุ่นที่เงินจมมากที่สุดก่อน {len(top):,} รุ่นแรกคิดเป็น {top_pct:.0f}% ของมูลค่าของค้างทั้งกลุ่ม "
                "เลือกวิธีตามประวัติราคา และหยุดสั่งเพิ่มรุ่นในกลุ่มนี้")
     return n, [x for x in facts if x], rec
 
 
 def plan_items(db, m, d, scope):
-    """งานที่ระบบสรุปจาก product_action: [(ข้อความ, จำนวนรุ่น)] เรียงจากงานที่มีรุ่นมากที่สุด"""
-    rows = db.query("SELECT a.action_text, a.product_id FROM product_action a "
+    """งานที่ระบบสรุปจาก product_action: [(ข้อความ, จำนวนรุ่น, เงินที่เกี่ยวข้อง)]
+    เรียงตามเงินที่งานนั้นแตะ (ของค้าง/ขายน้อย = มูลค่าของในคลัง · ขายดี/ต้องจับตา = ยอดขายต่อเดือน) แล้วจึงจำนวนรุ่น"""
+    value, joins, _ = valuation(db)
+    money = "h.normal_baht" if d in ("ดัน", "จับตา") else f"h.stock_qty * ({value})"
+    rows = db.query(f"SELECT a.action_text, a.product_id, {money} AS v FROM product_action a "
                     "JOIN product_health h ON h.product_id = a.product_id AND h.as_of_month_no = a.as_of_month_no "
                     "JOIN product p ON p.product_id = a.product_id LEFT JOIN stock_now sn ON sn.product_id = a.product_id "
-                    "WHERE a.as_of_month_no = ? AND h.decision = ? AND " + scope, (m, d))
+                    + joins + "WHERE a.as_of_month_no = ? AND h.decision = ? AND " + scope, (m, d))
     cnt = {}
     for r in rows:
-        cnt.setdefault(label_of(r["action_text"]), set()).add(r["product_id"])
-    return sorted(((k, len(v)) for k, v in cnt.items()), key=lambda x: -x[1])
+        cnt.setdefault(label_of(r["action_text"]), {})[r["product_id"]] = max(float(r["v"] or 0), 0.0)
+    out = [(k, len(v), sum(v.values())) for k, v in cnt.items()]
+    return sorted(out, key=lambda x: (-x[2], -x[1], x[0]))
+
+
+PLAN_SORT_NOTE = {"ดัน": "เรียงตามยอดขายต่อเดือนของรุ่นที่เกี่ยวข้อง", "จับตา": "เรียงตามยอดขายต่อเดือนของรุ่นที่เกี่ยวข้อง",
+                  "หยุด": "เรียงตามมูลค่าของในคลังของรุ่นที่เกี่ยวข้อง", "เคลียร์": "เรียงตามมูลค่าของในคลังของรุ่นที่เกี่ยวข้อง"}
 
 
 def custom_items(db, d):
@@ -217,9 +248,10 @@ def delete_custom(db, d, key):
 def products(db, m, d, scope, page=0):
     """รุ่นในกลุ่มทีละหน้า พร้อม ACTION / NOTE ที่บันทึกไว้ และงานที่ระบบแนะนำ"""
     total = db.one("SELECT COUNT(*) AS n " + _base(scope) + " AND h.decision = ?", (m, d))["n"]
+    value, joins, _ = valuation(db)
     rows = db.query("SELECT h.product_id, p.product_name, p.status, h.normal_baht, h.drop3_pct, h.stock_qty, "
-                    "h.lifecycle, h.headline, h.stars, h.trend_pct, "
-                    "h.stock_qty * p.price AS val, h.cover_month " + _base(scope) + " AND h.decision = ? "
+                    f"h.lifecycle, h.headline, h.stars, h.trend_pct, h.repeat_qty, CASE WHEN {LOW_STOCK} THEN 1 ELSE 0 END AS low, "
+                    f"h.stock_qty * ({value}) AS val, h.cover_month " + _base(scope, joins) + " AND h.decision = ? "
                     "ORDER BY " + ORDER[d] + ", h.product_id LIMIT ? OFFSET ?", (m, d, PAGE, page * PAGE))
     ids = [r["product_id"] for r in rows]
     saved, sys_act = {}, {}
@@ -237,10 +269,13 @@ def products(db, m, d, scope, page=0):
         r["action"], r["note"] = s.get("action_text", ""), s.get("note", "")
         r["suggest"] = sys_act.get(r["product_id"], "")
         if d == "ดัน":
-            r["metric"] = f"ขายได้เฉลี่ย {_money(r['normal_baht'])}/เดือน"
+            lead = ("ของหมดแล้ว · " if r["stock_qty"] <= 0 else "ของอาจไม่พอขาย · ") if r["low"] else ""
+            r["metric"] = f"{lead}ขายได้เฉลี่ย {_money(r['normal_baht'])}/เดือน"
         elif d == "จับตา":     # เหตุผลเดียวกับการ์ดสินค้า (product_view.watch_reason)
             if r["lifecycle"] == "ยอดตกแรง" or str(r["headline"] or "").startswith("3 ด. ล่าสุด ยอดตกแรง"):
                 r["metric"] = f"ยอดตกแรง · ขายลดลง {float(r['drop3_pct'] or 0):.0f}%"
+                if r["repeat_qty"] > 0:
+                    r["metric"] += f" · สั่งไว้ยังไม่เข้า {_n(r['repeat_qty'])} ชิ้น"
             elif int(r["stars"] or 0) >= 4:
                 r["metric"] = f"ยอดลดจากปีก่อน {abs(float(r['trend_pct'] or 0)):.0f}%"
             else:
