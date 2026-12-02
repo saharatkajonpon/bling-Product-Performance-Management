@@ -637,7 +637,7 @@ GP_MAX_BTN = (
     '<svg class="gp-ic-close" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" '
     'stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/></svg></button>')
 # ชื่อที่แสดงบนจอ (ค่าในฐานข้อมูลยังเป็น ดัน/จับตา/หยุด/เคลียร์) · ชื่อ = สถานการณ์ · บรรทัด → ใต้การ์ด = สิ่งที่ต้องทำ
-DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ยอดตก", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง", "เลิกขายแล้ว": "เลิกขายแล้ว"}
+DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ต้องจับตา", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง", "เลิกขายแล้ว": "เลิกขายแล้ว"}
 
 
 # รหัสงานใช้เก็บความเห็นและสถานะ จึงต้องคงเดิมแม้แก้ข้อความที่แสดง
@@ -663,6 +663,84 @@ OVERVIEW_PLANS = {
 def _dl(d):
     """ชื่อคำแนะนำที่แสดงบนจอ"""
     return DEC_LABEL.get(d, d)
+
+
+MONTH_FILES = ["sales_month.csv", "sales_branch_month.csv", "stock_month.csv", "stock_now.csv",
+               "repeat_order.csv", "display_branch.csv", "product.csv"]
+
+
+def import_month_files(db, files):
+    """นำเข้ายอดเดือนใหม่ (เช่น พ.ย.) แบบเพิ่มต่อจากของเดิม แล้วคำนวณใหม่
+    files = [(ชื่อไฟล์, bytes)] · ชื่อไฟล์ต้องตรงกับแบบฟอร์มใน data_templates/ · คืน dict สรุปผล"""
+    import tempfile
+    from modules import importer as _imp, health as _hl
+    names = {n for n, *_ in _imp.FILES}
+    bad = [n for n, _ in files if n not in names]
+    if bad:
+        raise ValueError("ชื่อไฟล์ไม่ตรงแบบฟอร์ม: " + ", ".join(bad) + " · ใช้ชื่อ: " + ", ".join(MONTH_FILES))
+    if not files:
+        raise ValueError("ยังไม่ได้เลือกไฟล์")
+    before = db.one("SELECT MAX(month_no) AS m FROM sales_month")["m"]
+    tmp = tempfile.mkdtemp(prefix="bling_month_")
+    for n, b in files:
+        with open(os.path.join(tmp, n), "wb") as fh:
+            fh.write(b)
+    counts = _imp.import_folder(db, tmp, replace=False)
+    after = db.one("SELECT MAX(month_no) AS m FROM sales_month")["m"]
+    m, n = _hl.run_analysis(db, verbose=False)
+    check = db.one("SELECT COUNT(*) AS n, SUM(qty) AS q FROM sales_month WHERE month_no = ?", (after,))
+    return {"counts": {k: v for k, v in counts.items() if v and k != "calendar"},
+            "before": no_to_ym(before) if before is not None else "-", "after": no_to_ym(after),
+            "analysis": no_to_ym(m), "products": n, "rows_after": check["n"], "qty_after": check["q"] or 0}
+
+
+def _month_import_box(on_done):
+    """กล่องนำเข้ายอดเดือนใหม่ ท้ายหน้าข้อมูล: แบบฟอร์ม CSV + อัปโหลด + นำเข้าและคำนวณใหม่"""
+    import ipywidgets as W
+    links = []
+    for n in MONTH_FILES:
+        f = path("data_templates", n)
+        if os.path.exists(f):
+            b64 = base64.b64encode(open(f, "rb").read()).decode()
+            links.append(f'<a class="ppm-a" download="{n}" href="data:text/csv;base64,{b64}">{n}</a>')
+    txt = W.HTML(value='<div class="ppm"><div class="ppm-card"><h3 style="margin:0 0 4px">นำเข้ายอดเดือนใหม่</h3>'
+                       '<div class="muted small">เพิ่มข้อมูลต่อจากของเดิม ไม่ลบเดือนเก่า แถวที่ซ้ำจะแก้เป็นค่าใหม่ · '
+                       'ใส่เฉพาะไฟล์ที่มี (อย่างน้อย sales_month.csv) · เดือนเขียนแบบ 2026-11 · '
+                       'นำเข้าแล้วระบบคำนวณใหม่ให้ทันที</div>'
+                       '<div class="small" style="margin-top:6px">แบบฟอร์ม: ' + " · ".join(links) + '</div></div></div>')
+    up = W.FileUpload(accept=".csv", multiple=True, description="เลือกไฟล์ CSV")
+    up.icon = ""                       # ไม่มีฟอนต์ไอคอน จะขึ้นเป็นกล่องสี่เหลี่ยม
+    go = W.Button(description="นำเข้าและคำนวณใหม่", button_style="primary", layout=W.Layout(width="auto"))
+    msg = W.HTML()
+
+    def files_of(v):
+        items = list(v.values()) if isinstance(v, dict) else list(v or [])
+        return [((f.get("name") or f.get("metadata", {}).get("name", "")), bytes(f["content"])) for f in items]
+
+    def run(_):
+        fs = files_of(up.value)
+        go.disabled = True
+        msg.value = '<div class="ppm"><div class="muted">กำลังนำเข้าและคำนวณใหม่… (ข้อมูลจริงใช้เวลาสักครู่)</div></div>'
+        try:
+            r = import_month_files(_DB, fs)
+            cnt = " · ".join(f"{k} {v:,} แถว" for k, v in r["counts"].items())
+            msg.value = (f'<div class="ppm"><div class="gp-ok">นำเข้าแล้ว: {_e(cnt)}<br>'
+                         f'ยอดขายมีถึงเดือน {_e(r["before"])} → <b>{_e(r["after"])}</b> '
+                         f'(SELECT อ่านกลับ: เดือนนี้มี {r["rows_after"]:,} แถว รวม {float(r["qty_after"]):,.0f} ชิ้น)<br>'
+                         f'คำนวณใหม่ถึงเดือน <b>{_e(r["analysis"])}</b> · {r["products"]:,} สินค้า · '
+                         'หน้าภาพรวมจะอัปเดตเมื่อกด Kernel → Restart แล้วเปิดแอปใหม่</div></div>')
+            on_done()
+        except Exception as ex:  # noqa: BLE001
+            try:
+                _DB.conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            msg.value = f'<div class="ppm"><div class="gp-err">นำเข้าไม่สำเร็จ: {_e(str(ex))}</div></div>'
+        go.disabled = False
+    go.on_click(run)
+    box = W.VBox([txt, W.HBox([up, go]), msg])
+    box.add_class("ppm-month-imp")
+    return box
 
 
 def _m_now():
@@ -797,7 +875,7 @@ def overview_visual(db=None):
 def overview(db=None, top=5):
     """ภาพรวมของเดือนล่าสุด (เฉพาะสินค้าที่ต้องดูแล)"""
     overview_visual(db or _DB)
-    _sql_box(["sql/14_health.sql"], "ดู SQL ที่ใช้ให้ดาว และจัดกลุ่ม ขายดี / ยอดตก / ขายน้อย / ของค้าง")
+    _sql_box(["sql/14_health.sql"], "ดู SQL ที่ใช้ให้ดาว และจัดกลุ่ม ขายดี / ต้องจับตา / ขายน้อย / ของค้าง")
     _sql_box(["sql/02_overview_plan.sql"], "ตารางบันทึกแผนงานหน้าภาพรวม")
     _sql_box(["sql/15_actions.sql"], "ดู SQL ที่ใช้สร้างงานของแต่ละทีม (ระบาย · สั่งเพิ่ม · ย้ายตัวโชว์)")
     from modules import health as _H
@@ -2287,7 +2365,7 @@ R7_CSS = """<style>
 """
 
 NAV = [  # key, ชื่อเมนู, หัวเรื่อง, คำอธิบาย, เจ้าของ (MEMBER_n)
-    ("over", "ภาพรวม", "ภาพรวมสินค้า", "สินค้าแต่ละตัวอยู่กลุ่มไหน: ขายดี / ยอดตก / ขายน้อย / ของค้าง และควรทำอะไรต่อ", 3),
+    ("over", "ภาพรวม", "ภาพรวมสินค้า", "สินค้าแต่ละตัวอยู่กลุ่มไหน: ขายดี / ต้องจับตา / ขายน้อย / ของค้าง และควรทำอะไรต่อ", 3),
     ("grp", "กลุ่มสินค้า", "กลุ่มสินค้า", "Insight ของกลุ่ม และแผนงานที่ต้องทำต่อ · บันทึกความเห็นและสถานะได้", 3),
     ("data", "ข้อมูล", "ข้อมูลของเรา", "ตารางทั้งหมด · คีย์หลัก (PK) · ความสัมพันธ์ (FK) · ER Diagram", 1),
     ("prod", "สินค้า", "สินค้า", "ดูรายชื่อตามคำแนะนำ หรือค้นการ์ดสินค้ารายตัว", 3),
@@ -2415,6 +2493,7 @@ def app(db=None):
                          _sql_box(["sql/01_schema.sql"], "SQL สร้างตารางทั้งหมด (CREATE TABLE · PK · FK)"),
                          _py_box([_importer.import_folder, data_tables],
                                  "โค้ด Python นำเข้าไฟล์ CSV เข้าตาราง และนับแถวทุกตาราง")))
+    pages["data"].children = (o_data, _month_import_box(lambda: render["data"]()))
     pages["over"], render["over"] = W.VBox([o_over]), lambda: _safe(o_over, overview)
     pages["guide"], render["guide"] = W.VBox([o_guide]), lambda: _safe(o_guide, lambda: (
         _show(guide_html(CFG)),
@@ -4000,7 +4079,7 @@ def app(db=None):
             b.add_class("has-icon")
         b.on_click(lambda _b, k=key: go(k))
         navs[key] = b
-    # เมนูย่อยใต้ "ภาพรวม": โผล่เมื่อเปิดหน้ากลุ่ม (ขายดี / ยอดตก / ขายน้อย / ของค้าง)
+    # เมนูย่อยใต้ "ภาพรวม": โผล่เมื่อเปิดหน้ากลุ่ม (ขายดี / ต้องจับตา / ขายน้อย / ของค้าง)
     subs = {}
     for d in OVERVIEW_PLANS:
         sb = W.Button(description=_dl(d), tooltip=_dl(d))

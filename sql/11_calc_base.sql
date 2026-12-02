@@ -40,11 +40,12 @@ win AS (
     FROM st
 ),
 -- แถวในหน้าต่าง 12 เดือน พร้อมลำดับเพื่อตัดเดือนสูงสุด/ต่ำสุด (TRIMMEAN 20%)
+-- ไม่นับยอดงานโครงการ (Project = สั่งก้อนใหญ่ครั้งเดียว ไม่ใช่ความต้องการหน้าร้าน) · ยอดเงินตัดตามสัดส่วนชิ้น
 w12 AS (
-    SELECT cm.product_id, cm.month_no, cm.qty, cm.baht, cm.project_qty,
+    SELECT cm.product_id, cm.month_no, (cm.qty - cm.project_qty) AS qty, COALESCE(cm.baht * (cm.qty - cm.project_qty) / NULLIF(cm.qty, 0), 0) AS baht, cm.qty AS qty_all, cm.baht AS baht_all, cm.project_qty,
            cm.normal_baht, cm.has_stock,
-           ROW_NUMBER() OVER (PARTITION BY cm.product_id ORDER BY cm.qty,  cm.month_no) AS rq,
-           ROW_NUMBER() OVER (PARTITION BY cm.product_id ORDER BY cm.baht, cm.month_no) AS rb,
+           ROW_NUMBER() OVER (PARTITION BY cm.product_id ORDER BY (cm.qty - cm.project_qty),  cm.month_no) AS rq,
+           ROW_NUMBER() OVER (PARTITION BY cm.product_id ORDER BY COALESCE(cm.baht * (cm.qty - cm.project_qty) / NULLIF(cm.qty, 0), 0), cm.month_no) AS rb,
            COUNT(*)     OVER (PARTITION BY cm.product_id) AS n
     FROM calc_month cm
     JOIN win w ON w.product_id = cm.product_id
@@ -58,7 +59,7 @@ agg12 AS (
                 ELSE AVG(qty) END AS normal_qty,
            CASE WHEN MAX(n) = 12 THEN AVG(CASE WHEN rb BETWEEN 2 AND 11 THEN baht END)
                 ELSE AVG(baht) END AS normal_baht,
-           SUM(qty) AS sum_qty12, SUM(baht) AS sum_baht12,
+           SUM(qty_all) AS sum_qty12, SUM(baht_all) AS sum_baht12,   -- ยอดรวมจริง (รวมงานโครงการ) ใช้คิด % ส่วนลด / % Project
            SUM(project_qty) AS sum_project12, SUM(normal_baht) AS sum_normal_baht12,
            SUM(has_stock) AS months_stock12,
            AVG(CASE WHEN has_stock = 1 THEN qty END) AS qty_when_stock
@@ -77,7 +78,7 @@ stdy AS (
 -- ยอดช่วงล่าสุด / แนวโน้ม (qr = ยอดไม่รวม Project เพราะ Project เป็นยอดก้อน)
 rec AS (
     SELECT cm.product_id,
-           AVG(CASE WHEN cm.month_no >= w.m - 2 AND cm.month_no >= w.w_start THEN cm.qty END) AS qty3,
+           AVG(CASE WHEN cm.month_no >= w.m - 2 AND cm.month_no >= w.w_start THEN (cm.qty - cm.project_qty) END) AS qty3,
            SUM(CASE WHEN cm.month_no BETWEEN w.m - 5  AND w.m      THEN cm.qty - cm.project_qty ELSE 0 END) AS qr6,
            SUM(CASE WHEN cm.month_no BETWEEN w.m - 17 AND w.m - 12 THEN cm.qty - cm.project_qty ELSE 0 END) AS qr6_ly,
            SUM(CASE WHEN cm.month_no BETWEEN w.m - 2  AND w.m      THEN cm.qty - cm.project_qty ELSE 0 END) AS qr3,

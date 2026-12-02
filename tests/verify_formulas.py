@@ -55,11 +55,15 @@ def expected(folder, m):
         eff = p.fi + (0 if q_first > 0 else 1)
         w0 = max(eff, m - 11)
         months = list(range(w0, m + 1))
-        q = [s_idx["qty"].get((pid, x), 0) for x in months]
+        q_all = [s_idx["qty"].get((pid, x), 0) for x in months]
         b = [s_idx["sales_baht"].get((pid, x), 0) for x in months]
-        nq, nb = trimmean(q), trimmean(b)
+        # ยอดเฉลี่ยไม่นับงานโครงการ (Project): ชิ้นหักออก · บาทตัดตามสัดส่วนชิ้น
+        pj = [s_idx["project_qty"].get((pid, x), 0) for x in months]
+        q = [qa - pp for qa, pp in zip(q_all, pj)]
+        bn = [bb * qq / qa if qa else 0 for bb, qq, qa in zip(b, q, q_all)]
+        nq, nb = trimmean(q), trimmean(bn)
         stock = float(stock_now.set_index("product_id").loc[pid, "stock_qty"])
-        has = [1 if (qq > 0 or st_idx.get((pid, x), 0) > 0) else 0 for qq, x in zip(q, months)]
+        has = [1 if (qq > 0 or st_idx.get((pid, x), 0) > 0) else 0 for qq, x in zip(q_all, months)]
         steady = sum(1 for qq, h in zip(q, has) if h and nq > 0 and qq >= 0.5 * nq)
         br = sbm[(sbm.product_id == pid) & (sbm.is_ecom == 0) & (sbm.qty > 0)
                  & (sbm.mn >= w0) & (sbm.mn <= m)].branch_code.nunique()

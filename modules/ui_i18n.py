@@ -26,7 +26,7 @@ DICT = {
     "ไม่สั่งเพิ่ม": "Do not reorder", "ลดราคา": "Discount", "ระบายของ": "Clear stock",
     "การ์ด": "Cards", "กราฟวงกลม": "Pie chart", "ตาราง": "Table", "กราฟ": "Chart",
     # ชื่อกลุ่มใหม่ (ค่าเดิมในฐานข้อมูล: ดัน / จับตา / หยุด / เคลียร์)
-    "ขายดี": "Selling well", "ยอดตก": "Sales dropping", "ขายน้อย": "Slow sellers", "ของค้าง": "Overstock",
+    "ขายดี": "Selling well", "ยอดตก": "Sales dropping", "ต้องจับตา": "Watch list", "ขายน้อย": "Slow sellers", "ของค้าง": "Overstock",
     "หลุดจากขายดี": "Dropped from Selling well", "สินค้า 4 กลุ่ม": "4 product groups",
     "คลิกกลุ่มเพื่อดูรายชื่อ": "Click a group to see the list", "ของค้างอยู่หมวดไหน": "Where the overstock is",
     "มูลค่าของค้าง · เริ่มระบายจากบนสุด": "Overstock value · start from the top",

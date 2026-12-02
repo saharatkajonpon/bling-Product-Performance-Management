@@ -94,8 +94,8 @@ def _normal_qty_month(r):
 
 
 def _total_qty_month(r):
-    """ยอดขายทั้งหมดของเดือน (รวมงานโครงการ) = ฐานเดียวกับยอดเฉลี่ย/ยอด 3 เดือนใน SQL"""
-    return float((r or {}).get("qty") or 0)
+    """ยอดขายของเดือน ไม่นับงานโครงการ = ฐานเดียวกับยอดเฉลี่ย/ยอด 3 เดือนใน SQL (11_calc_base.sql)"""
+    return _normal_qty_month(r) if r else 0.0
 
 
 # ---------------- การ์ดคำถาม (แท็บภาพรวม) ----------------
@@ -189,7 +189,7 @@ def card_real_sales(h):
     vis = "".join(f'<div class="rk"><span>{lb}</span><i class="bar"><i class="fill {"dark" if lb == "เฉลี่ย 12 เดือน" else ""}" '
                   f'style="width:{100 * (v or 0) / top:.0f}%"></i></i><b>{"–" if v is None else _q(v)}</b></div>' for lb, v in vals)
     why = ("หน่วย = ชิ้นต่อเดือน · เฉลี่ย 12 เดือน = ไม่นับเดือนที่ขายได้มากสุดและน้อยสุดอย่างละ 1 เดือน "
-           "· ช่วงขายดีสุด = 3 เดือนติดกันที่ขายได้มากที่สุดตอนที่มีของในคลัง · รวมยอดงานโครงการ")
+           "· ช่วงขายดีสุด = 3 เดือนติดกันที่ขายได้มากที่สุดตอนที่มีของในคลัง · ไม่นับยอดงานโครงการ (สั่งก้อนใหญ่ครั้งเดียว)")
     return ("ขายได้จริงเดือนละเท่าไหร่", f"เฉลี่ย {_q(normal)} ชิ้น/เดือน", "", sub, vis, why)
 
 
@@ -611,7 +611,7 @@ def tab_life(h):
 def chart12(h):
     m = h["m"]
     months = list(range(m - 11, m + 1))
-    # แท่ง = ยอดขายทั้งหมด (ฐานเดียวกับเส้นค่าเฉลี่ยและการจัดกลุ่มใน SQL)
+    # แท่ง = ยอดขายไม่นับงานโครงการ (ฐานเดียวกับเส้นค่าเฉลี่ยและการจัดกลุ่มใน SQL)
     qty = [_total_qty_month(h["sales"].get(x)) for x in months]
     proj = [float((h["sales"].get(x) or {}).get("project_qty") or 0) for x in months]
     stock = [h["stock"].get(x) for x in months]
@@ -629,7 +629,7 @@ def chart12(h):
     for i, (mo, q, s, pj) in enumerate(zip(months, qty, stock, proj)):
         x = L + step * i + (step - bw) / 2
         c = "#111" if i >= 9 else "#D6D3CE"
-        tip = (f"{_mon(mo)} : ขาย {q:.0f} ชิ้น" + (f" (งานโครงการ {pj:.0f})" if pj else "")
+        tip = (f"{_mon(mo)} : ขาย {q:.0f} ชิ้น" + (f" (ไม่นับงานโครงการอีก {pj:.0f} ชิ้น)" if pj else "")
                + f" · ของในคลังต้นเดือน {'–' if s is None else f'{float(s):.0f}'}")
         tw = 12 + 6.6 * len(tip)
         tx = min(max(x + bw / 2 - tw / 2, 2), W - tw - 2)
@@ -684,7 +684,7 @@ def chart_stock12(h):
     return "".join(o)
 
 
-DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ยอดตก", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง"}
+DEC_LABEL = {"ดัน": "ขายดี", "จับตา": "ต้องจับตา", "หยุด": "ขายน้อย", "เคลียร์": "ของค้าง"}
 
 
 def _q(v):
