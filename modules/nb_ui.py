@@ -20,6 +20,7 @@ os.environ.setdefault("PH_NO_WINDOW", "1")      # ไม่เปิดหน้
 from IPython.display import HTML, Image, display as _ipy_display  # noqa: E402
 import threading  # noqa: E402
 from modules import product_photos, product_view as PV  # noqa: E402
+from modules import code_peek as _CP  # noqa: E402
 
 _SINK = threading.local()   # ระหว่างคำนวณเบื้องหลัง ผลที่จะแสดงจะเก็บไว้ที่นี่ก่อน
 
@@ -904,7 +905,7 @@ def overview_visual(db=None):
     glass_rows = ("".join(glass_row(item) for item in pie_items)
                   + ('<div class="ov-g-sep">ยังอยู่ในพอร์ต แต่ไม่ต้องจัดการเดือนนี้</div>' + "".join(rest_row(x) for x in rest)
                      if rest else ""))
-    head = (f'<div class="ovh"><div><h2>สินค้าทั้งพอร์ต {tot_n:,} รุ่น · ต้องจัดการ {act_n:,} รุ่น</h2>'
+    head = (f'<div class="ovh" data-code="ov-head"><div><h2>สินค้าทั้งพอร์ต {tot_n:,} รุ่น · ต้องจัดการ {act_n:,} รุ่น</h2>'
             f'<div class="muted small ov-side-note">ต้องจัดการ = ยังมีของในคลังหรือยังขายอยู่ · '
             f'อีก {tot_n - act_n:,} รุ่นหมดของแล้ว (ส่วนใหญ่เลิกขาย/ระบาย) ยังนับอยู่ในพอร์ต</div>'
             + _more(_e(f'สถานะสินค้า: {status_summary}' + (f' · {off_note}' if off_note else "")
@@ -931,16 +932,16 @@ def overview_visual(db=None):
         f'<div class="ov-g-bar"><i style="width:{100 * float(r["v"] or 0) / cmax:.1f}%;background:{DEC_COLOR["เคลียร์"]}"></i></div>'
         f'<div class="ov-g-sub">{_n(r["n"])} รุ่น · {_n(r["q"])} ชิ้น</div></div>'
         for i, r in enumerate(cats, 1)) or '<div class="muted">ไม่มีของค้าง</div>'
-    pie_box = (f'<div class="ov-pie-card"><div class="ov-glass">'
+    pie_box = (f'<div class="ov-pie-card"><div class="ov-glass" data-code="ov-groups">'
                f'<div class="ov-g-head"><b>ควรจัดการสินค้าอย่างไร</b><span>กลุ่มตามผลวิเคราะห์</span></div>'
                f'<div class="ov-g-body"><div class="ov-g-donut">{_donut_svg(pie_items, act_n, "รุ่นที่ต้องจัดการ")}</div>'
                f'<div class="ov-g-list">{glass_rows}</div></div>'
                f'<div class="ov-g-foot">{_e(pie_note)}</div></div>'
-               f'<div class="ov-glass"><div class="ov-g-head"><b>ของค้างอยู่หมวดไหน</b>'
+               f'<div class="ov-glass" data-code="ov-cats"><div class="ov-g-head"><b>ของค้างอยู่หมวดไหน</b>'
                f'<span>เรียงตามมูลค่าของค้าง · เริ่มระบายจากบนสุด</span></div>'
                f'{cat_rows}<div class="ov-g-foot">{_more(cat_note, "คิดมูลค่าอย่างไร")}</div></div></div>')
     priority = (
-        f'<button type="button" class="ov-priority" {_bus_attr("plan:เคลียร์")}>'
+        f'<button type="button" class="ov-priority" data-code="ov-cats" {_bus_attr("plan:เคลียร์")}>'
         f'<strong>เริ่มระบายจากหมวด {_e(cats[0]["cat"])}</strong>'
         f'<span>มีมูลค่าของค้างสูงสุดในตาราง · {_n(cats[0]["n"])} รุ่น · เปิดแผนงาน →</span></button>'
         if cats else ""
@@ -2575,8 +2576,8 @@ def app(db=None):
         return (f'<div class="ppm-head"><div><h1>{_e(title)}</h1>{_more(info, "เกี่ยวกับหน้านี้")}</div>'
                 f'<div class="right">'
                 f'<button class="ppm-fs ppm-undo" title="ย้อนกลับ (Undo)" aria-label="ย้อนกลับ"{dis_attr} {undo_act}>{undo_ic}</button>'
-                f'<button class="ppm-fs ppm-dots" title="ดู SQL ที่ใช้ในหน้านี้" aria-label="ดู SQL" '
-                f'onclick="{sql_js}">{dots}</button>'
+                f'<button class="ppm-fs ppm-code-btn" title="เบื้องหลังโค้ด: เปิดช่องโค้ดทางขวา แล้วชี้ส่วนไหนก็เห็นโค้ดส่วนนั้น" '
+                f'aria-label="เบื้องหลังโค้ด" onclick="{_e(_CP.TOGGLE_JS)}">{_CP.ICON}</button>'
                 '<button class="ppm-fs" title="เต็มจอ (กด Esc เพื่อออก)" aria-label="เต็มจอ" '
                 'onclick="var s=this.closest(\'.ppm-shell\');'
                 f'if(document.fullscreenElement){{document.exitFullscreen()}}else if(s){{s.requestFullscreen()}}">{icon}</button></div></div>')
@@ -2593,7 +2594,10 @@ def app(db=None):
                          _sql_box(["sql/01_schema.sql"], "SQL สร้างตารางทั้งหมด (CREATE TABLE · PK · FK)"),
                          _py_box([_importer.import_folder, data_tables],
                                  "โค้ด Python นำเข้าไฟล์ CSV เข้าตาราง และนับแถวทุกตาราง")))
-    pages["data"].children = (o_data, _month_import_box(lambda: render["data"]()))
+    _mbox = _month_import_box(lambda: render["data"]())
+    o_data.add_class("code-k-data-tables")
+    _mbox.add_class("code-k-data-import")
+    pages["data"].children = (o_data, _mbox)
     pages["over"], render["over"] = W.VBox([o_over]), lambda: _safe(o_over, overview)
     pages["guide"], render["guide"] = W.VBox([o_guide]), lambda: _safe(o_guide, lambda: (
         _show(guide_html(CFG)),
@@ -2822,7 +2826,7 @@ def app(db=None):
         pretty = _re.sub(r"\s+(FROM|LEFT JOIN|JOIN|WHERE|AND|ORDER BY|LIMIT)\s", r"\n\1 ", list_sql)
         pretty = pretty.replace("\nAND pp.", " AND pp.").replace("\nFROM promo_price", " FROM promo_price") \
                        .replace("\nFROM product_cost", " FROM product_cost")
-        sql_box = (f'<details class="ppm-sql"><summary>SQL ที่ใช้ดึงรายการสินค้าหน้านี้ (ตามตัวกรองตอนนี้)</summary>'
+        sql_box = (f'<details class="ppm-sql" data-live="prod-list"><summary>SQL ที่ใช้ดึงรายการสินค้าหน้านี้ (ตามตัวกรองตอนนี้)</summary>'
                    f'<pre>{_e("-- ค่าที่แทน ? ตามลำดับ: " + ", ".join(str(a) for a in [today, today] + args))}\n'
                    f'{_e(pretty)};</pre></details>'
                    + _py_html([refresh, _crud0.add_product, _crud0.update_product_status, PV.load],
@@ -3073,6 +3077,8 @@ def app(db=None):
     rp_box = W.VBox([rp_head, o_rp, rp_r1])
     rp_box.add_class("pz-fb")
     rp_box.add_class("pz-repeat-panel")
+    for w_, k_ in ((rp_box, "card-repeat"), (pr_box, "card-promo"), (fb_box, "card-feedback")):
+        w_.add_class("code-k-" + k_)
     inner = W.VBox([o_modal, rp_box, pr_box, fb_box])
     inner.add_class("ppm-modal-inner")
     modal = W.Box([inner])
@@ -3393,6 +3399,7 @@ def app(db=None):
         field.observe(lambda _: setattr(ap_offer_result, "value", ""), names="value")
     ap_inner.add_class("ppm-modal-inner")
     ap_inner.add_class("ap-inner")
+    ap_inner.add_class("code-k-add-product")
     add_modal = W.Box([ap_inner])
     add_modal.add_class("ppm-modal")
     add_modal.add_class("ap-modal")
@@ -3550,6 +3557,8 @@ def app(db=None):
     row_pg.add_class("ppm-pager")
     for r in (row_a, row_b, row_pg):
         r.add_class("ppm-tools")
+    for w_ in (row_a, f_status, row_b, o_list, row_pg):
+        w_.add_class("code-k-prod-list")
     pages["prod"] = W.VBox([row_a, f_status, row_b, o_list, row_pg])
     render["prod"] = lambda: _safe(o_list, refresh)
 
@@ -3595,6 +3604,9 @@ def app(db=None):
     gp_tbl = W.VBox([gp_tbl_head, gp_all, gp_rows, gp_foot, gp_export_html, gp_proof])
     gp_tbl.add_class("gp-card")
     gp_tbl.add_class("gp-tbl-card")
+    # ปุ่ม </> : ชี้ส่วนไหนเห็นโค้ดส่วนนั้น
+    for w_, k_ in ((gp_insight, "gp-insight"), (gp_chart, "gp-chart"), (gp_plan_card, "gp-plan"), (gp_tbl, "gp-table")):
+        w_.add_class("code-k-" + k_)
     gp_left, gp_right = W.VBox([gp_insight, gp_chart]), W.VBox([gp_plan_card, gp_tbl])
     gp_left.add_class("gp-col")
     gp_right.add_class("gp-col")
@@ -4397,7 +4409,57 @@ def app(db=None):
     main.add_class("ppm-main")
     note = W.HTML(value=("ข้อมูลจริงของบริษัท · ห้ามแชร์" if REAL else "ข้อมูลปิดชื่อแล้ว"))  # ตัวเล็กมุมขวาล่าง
     note.add_class("ppm-note")
-    shell = W.HBox([rail, main, bus, modal, add_modal, note])
+    # ปุ่ม </> เบื้องหลังโค้ด: คีย์ของแต่ละส่วนบนหน้า -> ฟังก์ชัน Python + ไฟล์ SQL ที่สร้างส่วนนั้น
+    from modules import insights as _INS
+    for w_, k_ in ((pp_imp, "promo-import"), (o_imp, "promo-import"), (pp_tools, "promo-list"), (o_promo, "promo-list"),
+                   (fp_tools, "fb-list"), (o_fbp, "fb-list"), (o_guide, "guide-calc"), (tabs, "ins-tabs")):
+        w_.add_class("code-k-" + k_)
+    for n_ in INSIGHTS:
+        o_ins[n_].add_class(f"code-k-ins-{n_}")
+    H14, ACT = "sql/14_health.sql", "sql/15_actions.sql"
+    code_parts = [
+        ("ov-head", "ภาพรวม: หัวข้อและตัวเลขสรุป", [overview_visual], [H14]),
+        ("ov-groups", "ภาพรวม: วงกลม 4 กลุ่ม", [_donut_svg, overview_visual], [H14]),
+        ("ov-cats", "ภาพรวม: หมวดสินค้าที่ควรจัดการก่อน", [GP.valuation, overview_visual], [H14]),
+        ("gp-insight", "กลุ่มสินค้า: ควรทำอะไรก่อน + ตัวเลข", [GP.insight, GP.stats, GP._base], [H14]),
+        ("gp-chart", "กลุ่มสินค้า: กราฟยอดขาย", [GP.trend, GP.chart_svg], ["sql/10_calc_month.sql"]),
+        ("gp-plan", "กลุ่มสินค้า: Action Plan + ปุ่มสั่งงาน",
+         [GP.plan_map, GP.plan_items, GP.plan_teams, GP.apply_action, GP.apply_all_actions, GP.export_csv], [ACT]),
+        ("gp-table", "กลุ่มสินค้า: ตารางสินค้า + ACTION / NOTE",
+         [GP.products, GP.save_products, GP.ensure_tables], ["sql/02_overview_plan.sql"]),
+        ("data-tables", "ข้อมูล: ตารางทั้งหมด + ER Diagram", [data_tables, er_diagram], ["sql/01_schema.sql"]),
+        ("data-import", "ข้อมูล: นำเข้าไฟล์ยอดขายรายเดือน", [import_month_files, _importer.import_folder], []),
+        ("prod-list", "สินค้า: รายการสินค้า + ตัวกรอง", [refresh, _crud0.search_products], []),
+        ("add-product", "สินค้า: เพิ่มสินค้าใหม่", [_crud0.add_product], []),
+        ("card-verdict", "การ์ดสินค้า: ดาวและคำตัดสิน", [PV.load, PV.headline_text], [H14, "sql/13_calc_score.sql"]),
+        ("card-evidence", "การ์ดสินค้า: เหตุผลที่อยู่กลุ่มนี้", [PV.evidence, PV.watch_reason], ["sql/11_calc_base.sql"]),
+        ("card-actions", "การ์ดสินค้า: สิ่งที่ควรทำ", [], [ACT]),
+        ("card-cards", "การ์ดสินค้า: การ์ด 3 คำถาม",
+         [PV.card_compare, PV.card_real_sales, PV.card_stuck, PV.card_price, PV.card_reorder], ["sql/11_calc_base.sql"]),
+        ("card-stars", "การ์ดสินค้า: ที่มาของดาว", [PV.tab_stars, PV.peer_rankings, PV.card_keep],
+         ["sql/12_calc_peer.sql", "sql/13_calc_score.sql"]),
+        ("card-branch", "การ์ดสินค้า: ยอดตามสาขา", [PV.tab_branch], []),
+        ("card-life", "การ์ดสินค้า: วงจรสินค้า", [PV.tab_life], []),
+        ("card-info", "การ์ดสินค้า: ข้อมูลสินค้า + แก้สถานะ / ลบ",
+         [PV._status_editor, _crud0.update_product_status, _crud0.remove_product], []),
+        ("card-stock", "การ์ดสินค้า: ของในคลัง", [PV.load], []),
+        ("card-repeat", "การ์ดสินค้า: Repeat (ของที่สั่งรอเข้า)", [RP.list_, RP.create, RP.update, RP.delete, RP.sync_stock], []),
+        ("card-promo", "การ์ดสินค้า: ราคาโปร", [PR.create, PR.update, PR.delete, PR.list_], []),
+        ("card-feedback", "การ์ดสินค้า: ความคิดเห็น", [PV.fb_create, PV.fb_list, PV.fb_update, PV.fb_delete], []),
+        ("promo-import", "ราคาโปร: นำเข้าไฟล์", [PR.read_file, PR.import_rows], []),
+        ("promo-list", "ราคาโปร: รายการ + เพิ่ม/แก้/ลบ", [refresh_promo_page, PR.list_, PR.create, PR.update, PR.delete], []),
+        ("fb-list", "ความคิดเห็น: รายการ + เพิ่ม/แก้/ลบ", [refresh_fb_page, PV.fb_list, PV.fb_create, PV.fb_update, PV.fb_delete], []),
+        ("guide-calc", "วิธีคำนวณ: สูตรทีละขั้น",
+         [_health.run_analysis, _health.prepare_params, _dcf.compute, _dcf.classify],
+         ["sql/10_calc_month.sql", "sql/11_calc_base.sql", "sql/12_calc_peer.sql", "sql/13_calc_score.sql",
+          "sql/13b_calc_margin.sql", H14, ACT]),
+        ("ins-tabs", "Insight: แท็บคำถามธุรกิจ", [insight], []),
+    ] + [(f"ins-{n_}", f"Insight {n_}: {q_}", [getattr(_INS, fn_)], [f"sql/insights/{f_}" for f_ in fs_])
+         for n_, (fn_, q_, _, fs_) in INSIGHTS.items()]
+    code_store = W.HTML(value=_CP.store_html(code_parts, root=path()))
+    code_store.add_class("ppm-code-store-w")
+    code_store.layout.display = "none"
+    shell = W.HBox([rail, main, bus, modal, add_modal, note, code_store])
     shell.add_class("ppm-shell")
     _plain_widgets(shell, W)
     for pg in pages.values():          # หน้าที่ยังไม่ได้เปิด ยังไม่อยู่ใน shell ต้องไล่แยก

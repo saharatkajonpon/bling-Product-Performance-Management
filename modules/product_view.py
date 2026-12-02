@@ -777,7 +777,7 @@ def evidence(h):
     tl = "".join(f'<div class="ev-t"><div class="ev-k">{_e(k)}</div><div class="ev-v">{_e(v)}</div>'
                  f'<div class="ev-s">{_e(s)}</div></div>' for k, v, s in tiles)
     reason = f'<p class="ev-why">{_e(WATCH_WHY[watch_reason(h)])}</p>' if d == "จับตา" else ""
-    return (f'<section class="pz-ev ev-{_e(d)}"><h3>ทำไมสินค้านี้อยู่กลุ่ม “{_e(DEC_LABEL[d])}”</h3>{reason}'
+    return (f'<section class="pz-ev ev-{_e(d)}" data-code="card-evidence"><h3>ทำไมสินค้านี้อยู่กลุ่ม “{_e(DEC_LABEL[d])}”</h3>{reason}'
             f'<div class="ev-tiles">{tl}</div><div class="ev-chart">{chart}</div></section>'), used
 
 
@@ -908,11 +908,11 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
     left = (f'<div class="dimg">{thumb(h["product_id"], h["product_name"], 230)}</div>'
             f'<div class="muted small">{_e(h["product_id"])}{(" · SAP " + _e(sap)) if sap else ""}</div>'
             f'<div class="dname">{_e(h["product_name"])}</div><div class="dprice">฿{_n(h["price"])}</div>'
-            f'<div class="muted small">ราคาป้าย รวม VAT</div><div class="dinfo"><h4>ข้อมูลสินค้า</h4>'
+            f'<div class="muted small">ราคาป้าย รวม VAT</div><div class="dinfo" data-code="card-info"><h4>ข้อมูลสินค้า</h4>'
             + "".join(f'<div class="row"><span>{_e(k)}</span><b>{_e(v)}</b></div>' for k, v in info)
             + (f'<p role="status">{_e(notice)}</p>' if notice else "")
             + status_editor + _delete_editor(db, pid, delete_attr)
-            + f'</div><div class="dinfo"><h4>ของในคลัง ณ {_e(now.get("updated_at") or "-")}</h4>'
+            + f'</div><div class="dinfo" data-code="card-stock"><h4>ของในคลัง ณ {_e(now.get("updated_at") or "-")}</h4>'
             f'<div class="row"><span>ในคลัง</span><b>{_n(h["stock_qty"])} ชิ้น</b></div>'
             f'<div class="row"><span>ตัวโชว์</span><b>{_n(now.get("display_qty"))} ชิ้น</b></div>'
             f'<div class="row"><span>สั่งไว้ ยังไม่เข้า</span><b>{_n(h["repeat_qty"])} ชิ้น</b></div></div>')
@@ -923,12 +923,12 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
               "d.querySelector('.pz-p-'+this.dataset.k).style.display='block';")
     tabbar = "".join(f'<button class="pz-t {"on" if k == "ov" else ""}" data-k="{k}" onclick="{tab_js}">{t}</button>' for k, t in tabs)
     ev_html, ev_used_sales = evidence(h)
-    ov = (f'<div class="qgrid q3">{"".join(_card(c) for c in cards3)}</div>'
+    ov = (f'<div class="qgrid q3" data-code="card-cards">{"".join(_card(c) for c in cards3)}</div>'
           + ("" if ev_used_sales else f'<div class="ppm-card">{chart12(h)}</div>'))
     keep_html = f'<div class="qgrid q-keep">{_card(cc["ควรขายต่อไหม"])}</div>'
-    panes = (f'<div class="pz-p pz-p-ov">{ov}</div><div class="pz-p pz-p-star" style="display:none">{keep_html}{tab_stars(h, peers)}</div>'
-             f'<div class="pz-p pz-p-br" style="display:none">{tab_branch(h)}</div>'
-             f'<div class="pz-p pz-p-life" style="display:none">{tab_life(h)}</div>'
+    panes = (f'<div class="pz-p pz-p-ov">{ov}</div><div class="pz-p pz-p-star" data-code="card-stars" style="display:none">{keep_html}{tab_stars(h, peers)}</div>'
+             f'<div class="pz-p pz-p-br" data-code="card-branch" style="display:none">{tab_branch(h)}</div>'
+             f'<div class="pz-p pz-p-life" data-code="card-life" style="display:none">{tab_life(h)}</div>'
              '<div class="pz-p pz-p-repeat" style="display:none"></div>')
     chips = (f'{pill(h["decision"])}<span class="dchip">{_e(h["status"])}</span>'
              f'<span class="dchip dark" title="Class คำนวณจากยอดขายตามกติกา DC Forecast">CLASS {_e(grade)}</span>'
@@ -936,9 +936,9 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
                 if sheet_note else "") +
              f'<span class="dchip">{_e(h["mch1_name"])}</span>'
              + ('<span class="dchip" style="color:#AE3636;border-color:#E8C4C4">⚠️ ข้อมูลจริง</span>' if real else ""))
-    right = (f'<section class="pz-v"><div class="stars big">{_stars(h["stars"])}</div><div><div class="dverdict">{_e(headline_text(h["headline"]))}</div>'
+    right = (f'<section class="pz-v" data-code="card-verdict"><div class="stars big">{_stars(h["stars"])}</div><div><div class="dverdict">{_e(headline_text(h["headline"]))}</div>'
              f'<div class="dsum">{_e(sumline)}</div><div class="muted small">{_e(story)}</div></div></section>'
-             f'{ev_html}<div class="dacts">{acts}</div><div class="pz-tabs">{tabbar}<span class="muted small" style="margin-left:auto">'
+             f'{ev_html}<div class="dacts" data-code="card-actions">{acts}</div><div class="pz-tabs">{tabbar}<span class="muted small" style="margin-left:auto">'
              f'ข้อมูลถึง {_mon(h["m"])}</span></div>{panes}')
     return _detail_shell(chips, left, right, close_attr)
 
