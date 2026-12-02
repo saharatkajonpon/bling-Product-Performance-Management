@@ -864,9 +864,11 @@ def overview_visual(db=None):
     rest = [{"d": "เลิกขายแล้ว", "n": ended, "c": "#868D99", "ct": "#525B68",
              "act": "ไม่มีของเหลือให้ระบาย · ยังนับอยู่ในพอร์ต"},
             {"d": "ยังไม่จัดกลุ่ม", "n": other, "c": "#BAC1CB", "ct": "#525B68", "act": "รอผลวิเคราะห์"}]
-    pie_items += [item for item in rest if item["n"] > 0]
-    share_total = tot_n or 1
-    pie_note = "สัดส่วนจากทั้งพอร์ต · เลือกกลุ่มเพื่อดูหลักฐานและแผนงาน"
+    rest = [item for item in rest if item["n"] > 0]
+    # วงแหวนโชว์เฉพาะ 4 กลุ่มที่ต้องลงมือ · รุ่นที่หมดของแล้วยังนับในพอร์ต แต่แยกแถวไว้ใต้วง ไม่ให้สีเทากินทั้งวง
+    act_n = sum(x["n"] for x in pie_items)
+    share_total = act_n or 1
+    pie_note = "% = สัดส่วนจากรุ่นที่ต้องจัดการ · กดกลุ่มเพื่อดูหลักฐานและสั่งงาน"
     status_summary = " · ".join(f"{label} {statuses.get(status, 0):,} รุ่น" for status, label in (
         ("ACTIVE", "ขายอยู่"), ("DISCONTINUED", "เลิกขาย"), ("CLEARANCE", "ระบาย")))
     n_off = sum(off.values())
@@ -891,11 +893,22 @@ def overview_visual(db=None):
             f'<span class="ov-g-sub">→ {_e(x["act"])}</span></span></button>'
         )
 
-    glass_rows = "".join(glass_row(item) for item in pie_items)
-    head = (f'<div class="ovh"><div><h2>สินค้าทั้งพอร์ต {tot_n:,} รุ่น</h2>'
-            f'<div class="muted small ov-side-note">สถานะสินค้า: {_e(status_summary)}</div>'
-            + (f'<div class="muted small ov-side-note">{_e(off_note)}</div>' if off_note else "")
-            + _more(f'{SCOPE_NOTE} · ข้อมูลถึง {_e(no_to_ym(m))}', "นับอย่างไร")
+    def rest_row(x):
+        trigger = _bus_attr("portfolio-ended") if x["d"] == "เลิกขายแล้ว" else "disabled"
+        return (f'<button type="button" class="ov-g-row ov-g-rest" {trigger}>'
+                f'<span class="ov-dot" style="background:{x["c"]}"></span>'
+                f'<span class="ov-g-main"><span class="ov-g-top"><b>{_e(_dl(x["d"]))}</b>'
+                f'<span class="ov-g-num" style="color:{x["ct"]}">{x["n"]:,} <small>รุ่น</small></span></span>'
+                f'<span class="ov-g-sub">ไม่ต้องจัดการ: ไม่มีของเหลือแล้ว แต่ยังนับอยู่ในพอร์ต · กดดูรายชื่อ</span></span></button>')
+
+    glass_rows = ("".join(glass_row(item) for item in pie_items)
+                  + ('<div class="ov-g-sep">ยังอยู่ในพอร์ต แต่ไม่ต้องจัดการเดือนนี้</div>' + "".join(rest_row(x) for x in rest)
+                     if rest else ""))
+    head = (f'<div class="ovh"><div><h2>สินค้าทั้งพอร์ต {tot_n:,} รุ่น · ต้องจัดการ {act_n:,} รุ่น</h2>'
+            f'<div class="muted small ov-side-note">ต้องจัดการ = ยังมีของในคลังหรือยังขายอยู่ · '
+            f'อีก {tot_n - act_n:,} รุ่นหมดของแล้ว (ส่วนใหญ่เลิกขาย/ระบาย) ยังนับอยู่ในพอร์ต</div>'
+            + _more(_e(f'สถานะสินค้า: {status_summary}' + (f' · {off_note}' if off_note else "")
+                       + f' · {SCOPE_NOTE} · ข้อมูลถึง {no_to_ym(m)}'), "นับอย่างไร")
             + '</div></div>')
     cats = db.query("SELECT c.mch1_name AS cat, COUNT(*) AS n, SUM(h.stock_qty) AS q, SUM(h.stock_qty * (" + val_expr + ")) AS v "
                     "FROM product_health h JOIN product p ON p.product_id = h.product_id JOIN category c ON c.mch_code = p.mch_code "
@@ -920,7 +933,7 @@ def overview_visual(db=None):
         for i, r in enumerate(cats, 1)) or '<div class="muted">ไม่มีของค้าง</div>'
     pie_box = (f'<div class="ov-pie-card"><div class="ov-glass">'
                f'<div class="ov-g-head"><b>ควรจัดการสินค้าอย่างไร</b><span>กลุ่มตามผลวิเคราะห์</span></div>'
-               f'<div class="ov-g-body"><div class="ov-g-donut">{_donut_svg(pie_items, tot_n, "รุ่นในพอร์ต")}</div>'
+               f'<div class="ov-g-body"><div class="ov-g-donut">{_donut_svg(pie_items, act_n, "รุ่นที่ต้องจัดการ")}</div>'
                f'<div class="ov-g-list">{glass_rows}</div></div>'
                f'<div class="ov-g-foot">{_e(pie_note)}</div></div>'
                f'<div class="ov-glass"><div class="ov-g-head"><b>ของค้างอยู่หมวดไหน</b>'
@@ -1059,11 +1072,11 @@ def product(pid, db=None):
     _show(f'<div class="ppm-card"><div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start">'
           f'<div style="display:flex;gap:16px;align-items:center">{_thumb(h["product_id"], h["product_name"], 120)}<div><div class="muted">{_e(h["product_id"])} · {_e(h["mch_name"])} · {_e(h["status"])}</div>'
           f'<div style="font-size:20px;font-weight:700">{_e(h["product_name"])}</div>'
-          f'<div>{_stars(h["stars"])} &nbsp; {_e(h["headline"])}</div></div></div>'
+          f'<div>{_stars(h["stars"])} &nbsp; {_e(PV.headline_text(h["headline"]))}</div></div></div>'
           f'<div style="text-align:right">{_pill(h["decision"])}<div class="muted" style="margin-top:6px">ข้อมูลถึง {_e(no_to_ym(m))}</div></div></div></div>')
     _show(_kpis([("🛒", "ขายปกติ (Trim AVG)", _n(h["normal_qty"], 1) + " ชิ้น/ด.", f"≈ {_n(h['normal_baht'])} บาท/ด.", "info"),
                  ("📦", "สต็อกในคลัง", _n(h["stock_qty"]) + " ชิ้น",
-                  "พอขายอีก " + ("ไม่มียอด" if h["cover_month"] is None else _n(h["cover_month"], 1) + " เดือน"), "mute"),
+                  "พอขายอีก " + ("ไม่มียอด" if h["cover_month"] is None else _n(h["cover_month"]) + " เดือน"), "mute"),
                  ("📈", "แนวโน้ม 6 ด. เทียบปีก่อน", ("-" if h["trend_pct"] is None else _n(h["trend_pct"], 0) + "%"),
                   "กลุ่มเดียวกัน " + ("-" if h["group_trend_pct"] is None else _n(h["group_trend_pct"], 0) + "%"), "ok"),
                  ("🏅", "อันดับยอดขายเป็นบาท", f"{_n(h['rank_money'])} จาก {_n(h['peer_n'])}", "กลุ่ม " + peer, "wait")]))
@@ -1141,7 +1154,7 @@ def _headline(h):
 def _cover_txt(h):
     if _is_order(h) and (h.get("stock_qty") or 0) <= 0:
         return "สั่งผลิต"
-    return "ไม่มียอด" if h.get("cover_month") is None else _n(h["cover_month"], 1)
+    return "ไม่มียอด" if h.get("cover_month") is None else _n(h["cover_month"])
 
 
 def _act_text(a):
@@ -1173,7 +1186,7 @@ def _why(h):
              ("3 เดือนล่าสุด ยอดตกแรงทั้งที่มีของ?", crash, "จับตา"),
              ("มีของจมต้องระบาย? " + (f"ใช่: เลิกขายแล้วแต่ยังมีของ {_n(stock)} ชิ้น" if ended else
                                       "ใช่: มีของแต่ไม่มียอดขาย 6 เดือน" if dead else
-                                      f"ใช่: ของพอขายอีก {_n(cover, 1)} เดือน (เกิน 12)" if stuck else
+                                      f"ใช่: ของพอขายอีก {_n(cover)} เดือน (เกิน 12)" if stuck else
                                       "ใช่: ขายมา 6 ด. แต่ไม่มียอดปกติ" if nosale else
                                       "(เลิกขาย / ไม่มียอด 6 ด. / พอขาย > 12 ด.)") if stock > 0 and (ended or dead or stuck or nosale)
               else "มีของจมต้องระบาย? (เลิกขาย / ไม่มียอด 6 ด. / พอขาย > 12 ด.)",
@@ -1195,7 +1208,7 @@ def _why(h):
     w = [("ยอดขายเป็นเงิน เทียบกลุ่ม", h["score_money"], float(CFG.get("W_MONEY", .4)),
           f"อันดับ {_n(h['rank_money'])} จาก {_n(h['peer_n'])} ในกลุ่ม {h['peer_name'] or ''}"),
          ("ความเร็วในการขาย (พอขายกี่เดือน)", h["score_speed"], float(CFG.get("W_SPEED", .2)),
-          "ไม่มีของ วัดไม่ได้" if h["score_speed"] is None else ("พอขายอีก " + ("ไม่มียอด" if cover is None else f"{_n(cover, 1)} เดือน"))),
+          "ไม่มีของ วัดไม่ได้" if h["score_speed"] is None else ("พอขายอีก " + ("ไม่มียอด" if cover is None else f"{_n(cover)} เดือน"))),
          ("ความสม่ำเสมอ ขายทุกเดือนไหม", h["score_steady"], float(CFG.get("W_STEADY", .1)), "")]
     wsum = sum(x[2] for x in w if x[1] is not None) or 1
     bars = "".join(
@@ -1206,7 +1219,7 @@ def _why(h):
              + ("(Trim AVG 12 ด.)" if (h.get("n_months") or 0) >= 12 else f"(เฉลี่ย {_n(h.get('n_months'))} เดือนที่มีข้อมูล)"),
              "แนวโน้ม 6 ด. เทียบปีก่อน " + ("-" if h["trend_pct"] is None else f"{_n(h['trend_pct'], 0)}%")
              + " · กลุ่มเดียวกัน " + ("-" if h["group_trend_pct"] is None else f"{_n(h['group_trend_pct'], 0)}%"),
-             f"สต็อก {_n(stock)} ชิ้น · พอขาย " + ("ไม่มียอด" if cover is None else f"{_n(cover, 1)} เดือน")
+             f"สต็อก {_n(stock)} ชิ้น · พอขาย " + ("ไม่มียอด" if cover is None else f"{_n(cover)} เดือน")
              + (f" · ควรมี {_n(should, 1)} เดือน" if should is not None else ""),
              f"อันดับจำนวนชิ้น {_n(h['rank_qty'])} · อันดับการกระจายสาขา {_n(h['rank_branch'])} (จาก {_n(h['peer_n'])})"]
     return (f'<div class="ppm-card wwhy"><h3>🧠 ทำไมอยู่กลุ่ม "{_e(_dl(d))}"</h3>'
@@ -1274,7 +1287,7 @@ def product_detail(pid, db=None, close_attr=""):
                   f'<span>ขาย {_n(r["q"])}</span></div>' for r in br[:14])
     right = (f'<div class="dhead"><div class="stars big">{_stars(h["stars"])}</div><div><div class="dverdict">{_e(_headline(h))}</div>'
              f'<div class="dsum">ขายราว {_n(h["normal_qty"], 1)} ชิ้น/เดือน · สต็อก {_n(h["stock_qty"])} ชิ้น · '
-             + ("สั่งผลิตตามออเดอร์" if _cover_txt(h) == "สั่งผลิต" else "ไม่มียอดขาย" if h["cover_month"] is None else f'พอขายอีก {_n(h["cover_month"], 1)} เดือน')
+             + ("สั่งผลิตตามออเดอร์" if _cover_txt(h) == "สั่งผลิต" else "ไม่มียอดขาย" if h["cover_month"] is None else f'พอขายอีก {_n(h["cover_month"])} เดือน')
              + f' · อันดับ {_n(h["rank_money"])} จาก {_n(h["peer_n"])} ในกลุ่ม</div>'
              f'<div class="muted">ควรขายต่อไหม: {_e(h["keep_selling"] or "-")} · แนวโน้ม: {_e(h["lifecycle"] or "-")} · ข้อมูลถึง {_e(no_to_ym(m))}</div></div></div>'
              f'<div class="dacts">{act_html}</div>{_why(h)}{kpi}<div class="ppm-card">{chart}</div>'
@@ -1847,6 +1860,8 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .ov-priority span{color:var(--pearl-muted);font-size:12px}
 .ov-priority:hover{border-color:#0EA5E9}
 .ov-g-row:disabled{cursor:default}
+.ov-g-sep{margin:8px 10px 0;padding-top:10px;border-top:1px dashed var(--pearl-line);font-size:12px;color:var(--pearl-muted)}
+.ov-g-rest b,.ov-g-rest .ov-g-num{opacity:.8}
 .ov-g-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:10px;position:relative}
 .ov-g-head b{font-size:15.5px;color:var(--pearl-ink)}
 .ov-g-head span{font-size:12px;color:var(--pearl-muted)}
@@ -1901,13 +1916,29 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .gp-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--pearl-muted);margin-top:6px}
 .gp-k{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .gp-k-sales{background:#2563EB}.gp-k-profit{background:#16A34A}.gp-k-stock{background:#F59E0B}
-.gp-items{gap:8px;margin:12px 0;overflow-x:hidden !important;overflow-y:auto !important;max-height:172px;padding-right:4px;scrollbar-width:thin;overscroll-behavior:contain}
+.gp-items{gap:8px;margin:12px 0;overflow-x:hidden !important;overflow-y:auto !important;max-height:440px;padding-right:4px;scrollbar-width:thin;overscroll-behavior:contain}
 .gp-items>.widget-html,.gp-items>.widget-hbox{flex:none !important;margin:0 !important}
 .gp-item{display:flex;align-items:center;gap:12px;padding:11px 14px;border:1px solid var(--pearl-line);border-radius:12px;background:var(--pearl-inset)}
 .gp-no{flex:none;width:24px;height:24px;border-radius:50%;background:var(--pearl-card);border:1px solid var(--pearl-line);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
 .gp-txt{flex:1;line-height:1.45}
 .gp-cnt{flex:none;font-size:12px;color:var(--pearl-muted);white-space:nowrap}
 .gp-own{border-style:dashed}
+.gp-plan-top{align-items:center;gap:12px;overflow:visible !important;margin-bottom:4px}
+.gp-plan-top>.widget-html{flex:1}
+.gp-guide{font-size:13px;line-height:1.5;color:var(--pearl-ink)}
+.gp-act-row{align-items:center;gap:6px;overflow:visible !important}
+.gp-act-row>.widget-html{flex:1;min-width:0}
+.gp-prog{display:block;font-size:12px;color:var(--pearl-muted);margin-top:2px}
+.gp-prog.ok{color:#15803D;font-weight:600}
+.gp-done{background:rgba(22,163,74,.06) !important;border-color:rgba(22,163,74,.35) !important}
+.gp-done .gp-no{background:#16A34A;color:#fff;border-color:#16A34A}
+.gp-go.jupyter-button,.gp-go{background:var(--pearl-ink,#1f1f1f) !important;color:#fff !important;border:0 !important;border-radius:999px !important;height:34px !important;padding:0 16px !important;font-weight:600 !important}
+.gp-undo.jupyter-button,.gp-undo,.gp-view.jupyter-button,.gp-view{background:transparent !important;border:1px solid var(--pearl-line) !important;border-radius:999px !important;height:34px !important;padding:0 14px !important}
+.gp-undo{color:#B91C1C !important}
+.gp-chip{display:inline-block;margin:8px 0 2px;padding:6px 12px;border-radius:999px;background:rgba(14,165,233,.1);font-size:13px}
+.gp-export{margin-top:8px}
+.gp-dl{display:inline-block;padding:8px 16px;border-radius:999px;border:1px solid var(--pearl-line);text-decoration:none;color:var(--pearl-ink);font-size:13px;font-weight:600}
+.gp-dl:hover{background:var(--pearl-inset)}
 .gp-own-row{align-items:center;gap:6px;overflow:visible !important}
 .gp-own-row>.widget-html{flex:1}
 .gp-del.jupyter-button,.gp-del{background:transparent !important;border:1px solid var(--pearl-line) !important;border-radius:999px !important;color:#B91C1C !important;height:30px !important}
@@ -3556,7 +3587,12 @@ def app(db=None):
     gp_foot = W.HBox([gp_save, gp_msg, gp_prev, gp_pg, gp_next])
     gp_foot.add_class("gp-foot")
     gp_proof = W.HTML()
-    gp_tbl = W.VBox([gp_tbl_head, gp_rows, gp_foot, gp_proof])
+    gp_all = pill("× ดูทุกรุ่นในกลุ่ม")
+    gp_all.layout.display = "none"
+    gp_all.on_click(lambda _b: gp_filter(None))
+    gp_export_html = W.HTML()
+    gp_export_html.add_class("gp-export")
+    gp_tbl = W.VBox([gp_tbl_head, gp_all, gp_rows, gp_foot, gp_export_html, gp_proof])
     gp_tbl.add_class("gp-card")
     gp_tbl.add_class("gp-tbl-card")
     gp_left, gp_right = W.VBox([gp_insight, gp_chart]), W.VBox([gp_plan_card, gp_tbl])
@@ -3613,13 +3649,44 @@ def app(db=None):
 
     def gp_render_plan():
         d = plan_state["dec"]
-        items = GP.plan_items(_DB, _m_now(), d, SCOPE_SQL)
+        pmap = GP.plan_map(_DB, _m_now(), d, SCOPE_SQL)
+        plan_state["pmap"] = pmap
+        items = GP.plan_items(_DB, _m_now(), d, SCOPE_SQL, pmap)
+        saved = GP.saved_actions(_DB, d)
         custom = GP.custom_items(_DB, d)
         per = "/เดือน" if d in ("ดัน", "จับตา") else ""
-        rows = ([W.HTML(f'<div class="muted small">{_e(GP.PLAN_SORT_NOTE[d])} · ทำจากบนลงล่าง</div>')] if items else []) + [
-            W.HTML(f'<div class="gp-item"><span class="gp-no">{i}</span><span class="gp-txt">{_e(t)}</span>'
-                   f'<span class="gp-cnt">{n:,} รุ่น · {_e(GP._money(v))}{per}</span></div>')
-            for i, (t, n, v) in enumerate(items, 1)]
+        rows = []
+        if items:
+            n_all = len({p for t, _n, _v in items for p in pmap[t]})
+            n_done = sum(1 for t, n, _v in items if GP.progress(pmap[t], t, saved) == n)
+            b_all = pill(f"สั่งครบทุกข้อ ({n_all:,} รุ่น)", "dark")
+            b_all.tooltip = "ใส่ ACTION ทุกข้อด้านล่างให้ทุกรุ่นที่เกี่ยวข้องในคลิกเดียว (ไม่ทับงานหรือ NOTE ที่มีอยู่)"
+            b_all.on_click(lambda _b: gp_apply_all())
+            b_all.disabled = n_done == len(items)
+            guide = W.HTML(f'<div class="gp-guide"><b>สั่งงานได้ในคลิกเดียว</b> · กด <b>สั่งงานนี้</b> แล้วระบบใส่ ACTION ให้ทุกรุ่นของข้อนั้น '
+                           f'· กด <b>ดูรุ่น</b> เพื่อเช็กหรือเขียน NOTE · เสร็จแล้วดาวน์โหลดรายการส่งทีมได้ใต้ตาราง'
+                           f'<div class="muted small">{_e(GP.PLAN_SORT_NOTE[d])} · ทำจากบนลงล่าง · สั่งแล้ว {n_done:,} จาก {len(items):,} ข้อ</div></div>')
+            top = W.HBox([guide, b_all])
+            top.add_class("gp-plan-top")
+            rows.append(top)
+        for i, (t, n, v) in enumerate(items, 1):
+            done = GP.progress(pmap[t], t, saved)
+            full = done == n
+            state = ("✓ สั่งครบแล้ว" if full else f"สั่งแล้ว {done:,} จาก {n:,} รุ่น" if done else "ยังไม่ได้สั่ง")
+            h = W.HTML(f'<div class="gp-item{" gp-done" if full else ""}"><span class="gp-no">{"✓" if full else i}</span>'
+                       f'<span class="gp-txt">{_e(t)}<small class="gp-prog{" ok" if full else ""}">{_e(state)}</small></span>'
+                       f'<span class="gp-cnt">{n:,} รุ่น · {_e(GP._money(v))}{per}</span></div>')
+            b_go = W.Button(description="ยกเลิกการสั่ง" if full else "สั่งงานนี้", layout=W.Layout(width="auto"),
+                            tooltip=("เอางานนี้ออกจาก ACTION ของทุกรุ่นในข้อนี้" if full else
+                                     f"ใส่ ACTION \"{t}\" ให้ {n:,} รุ่นในคลิกเดียว"))
+            b_go.add_class("gp-undo" if full else "gp-go")
+            b_go.on_click(lambda _b, lab=t, rm=full: gp_apply(lab, rm))
+            b_view = W.Button(description="ดูรุ่น", layout=W.Layout(width="auto"), tooltip="ดูเฉพาะรุ่นของงานนี้ในตารางด้านล่าง")
+            b_view.add_class("gp-view")
+            b_view.on_click(lambda _b, lab=t: gp_filter(lab))
+            r = W.HBox([h, b_go, b_view])
+            r.add_class("gp-act-row")
+            rows.append(r)
         for c in custom:
             h = W.HTML(f'<div class="gp-item gp-own"><span class="gp-no">+</span><span class="gp-txt">{_e(c["note"])}</span>'
                        '<span class="gp-cnt">เพิ่มเอง</span></div>')
@@ -3634,14 +3701,104 @@ def app(db=None):
         for act, _note in plan_state["fields"].values():
             act.options = tuple(plan_state["options"])
 
+    def gp_apply(label, remove=False):
+        """สั่งงาน 1 ข้อให้ทุกรุ่นของข้อนั้น (หรือยกเลิก) · บันทึกที่แก้ค้างในตารางก่อน จะได้ไม่หาย"""
+        if not gp_save_rows():
+            return
+        pids = sorted((plan_state.get("pmap") or {}).get(label, {}))
+        _DB.start_trace()
+        try:
+            n = GP.apply_action(_DB, plan_state["dec"], label, pids, remove=remove)
+        except ValueError as ex:
+            _DB.stop_trace()
+            _DB.conn.rollback()
+            gp_plan_msg.value = _gp_alert(ex)
+            return
+        except Exception:
+            _DB.stop_trace()
+            _DB.conn.rollback()
+            gp_plan_msg.value = _gp_alert("สั่งงานไม่สำเร็จ ลองอีกครั้ง")
+            return
+        stmts = _DB.stop_trace()
+        verb = "เอาออกจาก" if remove else "ใส่ให้"
+        gp_plan_msg.value = (f'<span role="status" class="gp-ok">✓ {verb} {n:,} รุ่นแล้ว: {_e(label)}'
+                             + ("" if remove else " · เปลี่ยนใจกด \"ยกเลิกการสั่ง\" ได้") + '</span>')
+        gp_render_plan()
+        gp_render_table()
+        g = GP.GROUP_KEY[plan_state["dec"]]
+        if pids:
+            try:
+                gp_plan_proof.value = _sql_proof(
+                    stmts, "SELECT group_key, product_id, action_text, updated_at FROM group_product_action "
+                           f"WHERE group_key = ? AND product_id IN ({','.join('?' * min(len(pids), 10))})", [g] + pids[:10],
+                    ("ยกเลิก" if remove else "สั่ง") + "งานทั้งข้อ", f"กลุ่ม {g} · {label} · {n} รุ่น")
+            except Exception:
+                gp_plan_proof.value = ""
+
+    def gp_apply_all():
+        if not gp_save_rows():
+            return
+        pmap = plan_state.get("pmap") or {}
+        _DB.start_trace()
+        try:
+            total = sum(GP.apply_action(_DB, plan_state["dec"], lab, sorted(p)) for lab, p in pmap.items())
+        except ValueError as ex:
+            _DB.stop_trace()
+            _DB.conn.rollback()
+            gp_plan_msg.value = _gp_alert(ex)
+            return
+        except Exception:
+            _DB.stop_trace()
+            _DB.conn.rollback()
+            gp_plan_msg.value = _gp_alert("สั่งงานไม่สำเร็จ ลองอีกครั้ง")
+            return
+        stmts = _DB.stop_trace()
+        n_prod = len({p for v in pmap.values() for p in v})
+        gp_plan_msg.value = (f'<span role="status" class="gp-ok">✓ สั่งครบทุกข้อแล้ว · {n_prod:,} รุ่น '
+                             f'({total:,} รายการที่เพิ่ม) · เขียน NOTE เพิ่มได้ในตาราง</span>')
+        gp_render_plan()
+        gp_render_table()
+        pids = sorted({p for v in pmap.values() for p in v})[:10]
+        g = GP.GROUP_KEY[plan_state["dec"]]
+        if pids:
+            try:
+                gp_plan_proof.value = _sql_proof(
+                    stmts, "SELECT group_key, product_id, action_text, updated_at FROM group_product_action "
+                           f"WHERE group_key = ? AND product_id IN ({','.join('?' * len(pids))})", [g] + pids,
+                    "สั่งงานครบทุกข้อ", f"กลุ่ม {g} · {n_prod} รุ่น")
+            except Exception:
+                gp_plan_proof.value = ""
+
+    def gp_filter(label=None):
+        if not gp_save_rows():
+            return
+        plan_state["only"] = (label, sorted((plan_state.get("pmap") or {}).get(label, {}))) if label else None
+        plan_state["page"] = 0
+        gp_render_table()
+
+    def gp_export():
+        import base64
+        text, n = GP.export_csv(_DB, plan_state["dec"])
+        if not n:
+            gp_export_html.value = '<span class="muted small">ยังไม่มีงานที่สั่ง · กด "สั่งงานนี้" ใน Action Plan ก่อน</span>'
+            return
+        b64 = base64.b64encode(("﻿" + text).encode("utf-8")).decode()
+        name = f"action_{GP.GROUP_KEY[plan_state['dec']]}_{no_to_ym(_m_now())}.csv"
+        gp_export_html.value = (f'<a class="gp-dl" download="{_e(name)}" href="data:text/csv;charset=utf-8;base64,{b64}">'
+                                f'⬇ ดาวน์โหลดรายการงาน {n:,} รุ่น (เปิดใน Excel ได้)</a>')
+
     def gp_render_table():
         d = plan_state["dec"]
-        rows, total, n_pages = GP.products(_DB, _m_now(), d, SCOPE_SQL, plan_state["page"])
+        only = plan_state.get("only")
+        rows, total, n_pages = GP.products(_DB, _m_now(), d, SCOPE_SQL, plan_state["page"], only[1] if only else None)
         plan_state["pages"] = n_pages
         gp_tbl_head.value = (f'<h3 class="gp-h">รายการสินค้าในกลุ่ม · {total:,} รุ่น</h3>{GP_MAX_BTN}'
                              f'<div class="muted small">{_e(GP.ORDER_NOTE[d])} · ACTION เลือกจาก Action Plan หรือพิมพ์เองได้ '
                              '· คลิกชื่อสินค้าเพื่อเปิดการ์ด</div>'
-                             '<div class="gp-tr gp-th"><span>รายการสินค้า</span><span>สถานะ</span><span>ACTION</span><span>NOTE</span></div>')
+                             + (f'<div class="gp-chip">กำลังดูเฉพาะรุ่นของงาน: <b>{_e(only[0])}</b></div>' if only else "")
+                             + '<div class="gp-tr gp-th"><span>รายการสินค้า</span><span>สถานะ</span><span>ACTION</span><span>NOTE</span></div>')
+        gp_all.layout.display = "" if only else "none"
+        gp_export()
         fields, orig, out = {}, {}, []
         for r in rows:
             pid = str(r["product_id"])
@@ -3687,6 +3844,10 @@ def app(db=None):
         for pid, a, n in edits:
             plan_state["orig"][pid] = (a.strip(), n.strip())
         gp_msg.value = f'<span role="status" class="gp-ok">บันทึกแล้ว {len(edits):,} รายการ</span>'
+        try:
+            gp_export()
+        except Exception:
+            pass
         pids = [pid for pid, _a, _n in edits]
         g = GP.GROUP_KEY[plan_state["dec"]]
         try:
@@ -3760,7 +3921,7 @@ def app(db=None):
     def open_plan(decision):
         if plan_state["fields"] and plan_state["dec"] and plan_state["dec"] != decision:
             gp_save_rows()
-        plan_state.update(dec=decision, page=0, fields={}, orig={})
+        plan_state.update(dec=decision, page=0, fields={}, orig={}, only=None)
         go("grp")
         head.value = head_html("grp").replace("<h1>กลุ่มสินค้า</h1>", f"<h1>{_e(_dl(decision))}</h1>", 1)
         gp_msg.value = gp_plan_msg.value = gp_proof.value = gp_plan_proof.value = ""

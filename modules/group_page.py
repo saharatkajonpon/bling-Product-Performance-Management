@@ -199,9 +199,8 @@ def insight(db, m, d, scope):
     return n, [x for x in facts if x], rec
 
 
-def plan_items(db, m, d, scope):
-    """งานที่ระบบสรุปจาก product_action: [(ข้อความ, จำนวนรุ่น, เงินที่เกี่ยวข้อง)]
-    เรียงตามเงินที่งานนั้นแตะ (ของค้าง/ขายน้อย = มูลค่าของในคลัง · ขายดี/ต้องจับตา = ยอดขายต่อเดือน) แล้วจึงจำนวนรุ่น"""
+def plan_map(db, m, d, scope):
+    """{ข้อความงาน: {product_id: เงินที่เกี่ยวข้อง}} จาก product_action ของกลุ่มนี้"""
     value, joins, _ = valuation(db)
     money = "h.normal_baht" if d in ("ดัน", "จับตา") else f"h.stock_qty * ({value})"
     rows = db.query(f"SELECT a.action_text, a.product_id, {money} AS v FROM product_action a "
@@ -210,9 +209,77 @@ def plan_items(db, m, d, scope):
                     + joins + "WHERE a.as_of_month_no = ? AND h.decision = ? AND " + scope, (m, d))
     cnt = {}
     for r in rows:
-        cnt.setdefault(label_of(r["action_text"]), {})[r["product_id"]] = max(float(r["v"] or 0), 0.0)
+        cnt.setdefault(label_of(r["action_text"]), {})[str(r["product_id"])] = max(float(r["v"] or 0), 0.0)
+    return cnt
+
+
+def plan_items(db, m, d, scope, pmap=None):
+    """งานที่ระบบสรุปจาก product_action: [(ข้อความ, จำนวนรุ่น, เงินที่เกี่ยวข้อง)]
+    เรียงตามเงินที่งานนั้นแตะ (ของค้าง/ขายน้อย = มูลค่าของในคลัง · ขายดี/ต้องจับตา = ยอดขายต่อเดือน) แล้วจึงจำนวนรุ่น"""
+    cnt = plan_map(db, m, d, scope) if pmap is None else pmap
     out = [(k, len(v), sum(v.values())) for k, v in cnt.items()]
     return sorted(out, key=lambda x: (-x[2], -x[1], x[0]))
+
+
+# ---- สั่งงานทีละข้อ ไม่ต้องใส่ ACTION ทีละรุ่น ----
+SEP = " · "      # 1 รุ่นมีได้หลายงาน: เก็บใน action_text คั่นด้วย " · "
+
+
+def _split(text):
+    return [x.strip() for x in str(text or "").split(SEP) if x.strip()]
+
+
+def saved_actions(db, d):
+    """{product_id: (action_text, note)} ที่บันทึกไว้ของกลุ่มนี้"""
+    if not db.table_exists("group_product_action"):
+        return {}
+    return {str(r["product_id"]): (r["action_text"] or "", r["note"] or "") for r in db.query(
+        "SELECT product_id, action_text, note FROM group_product_action WHERE group_key = ?", (GROUP_KEY[d],))}
+
+
+def progress(pids, label, saved):
+    """จำนวนรุ่นในงานนี้ที่ใส่ ACTION นี้แล้ว"""
+    return sum(1 for p in pids if label in _split(saved.get(p, ("", ""))[0]))
+
+
+def apply_action(db, d, label, pids, remove=False):
+    """ใส่ (หรือเอาออก) งาน label ให้ทุกรุ่นใน pids ในคลิกเดียว · ไม่ทับงานอื่นและ NOTE ที่มีอยู่
+    คืนจำนวนรุ่นที่เปลี่ยนจริง"""
+    ensure_tables(db)
+    saved = saved_actions(db, d)
+    edits = []
+    for pid in pids:
+        act, note = saved.get(pid, ("", ""))
+        items = _split(act)
+        if remove and label in items:
+            items = [x for x in items if x != label]
+        elif not remove and label not in items:
+            items.append(label)
+        else:
+            continue
+        new = SEP.join(items)
+        if len(new) > 500:
+            raise ValueError(f"{pid}: ACTION ยาวเกิน 500 ตัวอักษร")
+        edits.append((pid, new, note))
+    if edits:
+        save_products(db, d, edits)
+    return len(edits)
+
+
+def export_csv(db, d):
+    """รายการงานของกลุ่ม (เฉพาะรุ่นที่มี ACTION หรือ NOTE) เป็น CSV ให้ส่งต่อทีม"""
+    import csv
+    import io
+    ensure_tables(db)
+    rows = db.query("SELECT g.product_id, p.product_name, p.status, g.action_text, g.note, g.updated_at "
+                    "FROM group_product_action g JOIN product p ON p.product_id = g.product_id "
+                    "WHERE g.group_key = ? ORDER BY g.product_id", (GROUP_KEY[d],))
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["รหัสสินค้า", "ชื่อสินค้า", "สถานะ", "ACTION", "NOTE", "บันทึกเมื่อ"])
+    for r in rows:
+        w.writerow([r["product_id"], r["product_name"], r["status"], r["action_text"], r["note"], r["updated_at"]])
+    return buf.getvalue(), len(rows)
 
 
 PLAN_SORT_NOTE = {"ดัน": "เรียงตามยอดขายต่อเดือนของรุ่นที่เกี่ยวข้อง", "จับตา": "เรียงตามยอดขายต่อเดือนของรุ่นที่เกี่ยวข้อง",
@@ -245,14 +312,19 @@ def delete_custom(db, d, key):
     db.conn.commit()
 
 
-def products(db, m, d, scope, page=0):
-    """รุ่นในกลุ่มทีละหน้า พร้อม ACTION / NOTE ที่บันทึกไว้ และงานที่ระบบแนะนำ"""
-    total = db.one("SELECT COUNT(*) AS n " + _base(scope) + " AND h.decision = ?", (m, d))["n"]
+def products(db, m, d, scope, page=0, only=None):
+    """รุ่นในกลุ่มทีละหน้า พร้อม ACTION / NOTE ที่บันทึกไว้ และงานที่ระบบแนะนำ
+    only = รายการรหัสสินค้า (กดดูเฉพาะรุ่นของงานหนึ่งข้อใน Action Plan)"""
+    extra, xp = "", []
+    if only is not None:
+        only = list(only) or ["-"]
+        extra, xp = f" AND h.product_id IN ({','.join('?' * len(only))})", only
+    total = db.one("SELECT COUNT(*) AS n " + _base(scope) + " AND h.decision = ?" + extra, [m, d] + xp)["n"]
     value, joins, _ = valuation(db)
     rows = db.query("SELECT h.product_id, p.product_name, p.status, h.normal_baht, h.drop3_pct, h.stock_qty, "
                     f"h.lifecycle, h.headline, h.stars, h.trend_pct, h.repeat_qty, CASE WHEN {LOW_STOCK} THEN 1 ELSE 0 END AS low, "
-                    f"h.stock_qty * ({value}) AS val, h.cover_month " + _base(scope, joins) + " AND h.decision = ? "
-                    "ORDER BY " + ORDER[d] + ", h.product_id LIMIT ? OFFSET ?", (m, d, PAGE, page * PAGE))
+                    f"h.stock_qty * ({value}) AS val, h.cover_month " + _base(scope, joins) + " AND h.decision = ?" + extra
+                    + " ORDER BY " + ORDER[d] + ", h.product_id LIMIT ? OFFSET ?", [m, d] + xp + [PAGE, page * PAGE])
     ids = [r["product_id"] for r in rows]
     saved, sys_act = {}, {}
     if ids:

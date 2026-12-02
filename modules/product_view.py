@@ -32,6 +32,15 @@ def _f(v):
     return None if v is None else float(v)
 
 
+def headline_text(t):
+    """หัวข้อสินค้าจาก SQL → คำบนจอ ให้ตัวเลขตรงกับกล่องหลักฐาน (เดือนไม่มีทศนิยม · ไม่ใช้ตัวย่อ ด.)"""
+    import re
+    t = str(t or "")
+    t = re.sub(r"พอขายอีก ([\d.]+) เดือน",
+               lambda m: f"ถ้าขายเท่าเดิม ต้องใช้ {float(m.group(1)):,.0f} เดือนกว่าจะขายหมด", t)
+    return t.replace(" ด. ", " เดือน ").replace(" ด.", " เดือน")
+
+
 def _stars(n):
     n = int(n or 0)
     return '<span class="stars">' + "★" * n + '<span class="off">' + "☆" * (5 - n) + "</span></span>"
@@ -484,7 +493,7 @@ def tab_stars(h, peers=()):
                       f"{margin_rank} · % กำไร {_n(h.get('margin_pct'), 1)}% (หลังหักส่วนลดจริง)"))
     parts += [("ขายออกเร็ว", 20, h["score_speed"],
                "ของหมด วัดไม่ได้ ไม่นับเรื่องนี้" if h["score_speed"] is None else
-               f"ของที่มีพอขายอีก {_n(h['cover_month'], 1)} เดือน"),
+               f"ของที่มีพอขายอีก {_n(h['cover_month'])} เดือน"),
               ("ขายทุกเดือน", 10, h["score_steady"], "นับเดือนที่ขายได้อย่างน้อยครึ่งหนึ่งของค่าเฉลี่ย · ไม่นับเดือนที่ของหมด")]
     good = [n for n, _, s_, _ in parts if s_ is not None and float(s_) >= 60]
     bad = [n for n, _, s_, _ in parts if s_ is not None and float(s_) < 40]
@@ -927,7 +936,7 @@ def detail_html(db, pid, thumb, pill, act_text, close_attr="", real=False, sap="
                 if sheet_note else "") +
              f'<span class="dchip">{_e(h["mch1_name"])}</span>'
              + ('<span class="dchip" style="color:#AE3636;border-color:#E8C4C4">⚠️ ข้อมูลจริง</span>' if real else ""))
-    right = (f'<section class="pz-v"><div class="stars big">{_stars(h["stars"])}</div><div><div class="dverdict">{_e(h["headline"])}</div>'
+    right = (f'<section class="pz-v"><div class="stars big">{_stars(h["stars"])}</div><div><div class="dverdict">{_e(headline_text(h["headline"]))}</div>'
              f'<div class="dsum">{_e(sumline)}</div><div class="muted small">{_e(story)}</div></div></section>'
              f'{ev_html}<div class="dacts">{acts}</div><div class="pz-tabs">{tabbar}<span class="muted small" style="margin-left:auto">'
              f'ข้อมูลถึง {_mon(h["m"])}</span></div>{panes}')
