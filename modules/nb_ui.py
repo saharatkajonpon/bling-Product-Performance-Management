@@ -3665,16 +3665,20 @@ def app(db=None):
             b_all.disabled = n_done == len(items)
             guide = W.HTML(f'<div class="gp-guide"><b>สั่งงานได้ในคลิกเดียว</b> · กด <b>สั่งงานนี้</b> แล้วระบบใส่ ACTION ให้ทุกรุ่นของข้อนั้น '
                            f'· กด <b>ดูรุ่น</b> เพื่อเช็กหรือเขียน NOTE · เสร็จแล้วดาวน์โหลดรายการส่งทีมได้ใต้ตาราง'
-                           f'<div class="muted small">{_e(GP.PLAN_SORT_NOTE[d])} · ทำจากบนลงล่าง · สั่งแล้ว {n_done:,} จาก {len(items):,} ข้อ</div></div>')
+                           f'<div class="muted small">{_e(GP.PLAN_SORT_NOTE[d])} · ทำจากบนลงล่าง · สั่งแล้ว {n_done:,} จาก {len(items):,} ข้อ</div>'
+                           '<div class="muted small">สินค้า 1 รุ่นมีได้หลายงานจากคนละทีม (เช่น การตลาดลดราคา + หน้าร้านเก็บตัวโชว์) '
+                           'ตัวเลขของแต่ละข้อจึงซ้ำกันได้ ไม่นำมาบวกกัน</div></div>')
             top = W.HBox([guide, b_all])
             top.add_class("gp-plan-top")
             rows.append(top)
+        teams = GP.plan_teams(_DB, _m_now(), d, SCOPE_SQL) if items else {}
         for i, (t, n, v) in enumerate(items, 1):
             done = GP.progress(pmap[t], t, saved)
             full = done == n
             state = ("✓ สั่งครบแล้ว" if full else f"สั่งแล้ว {done:,} จาก {n:,} รุ่น" if done else "ยังไม่ได้สั่ง")
+            team = f'ทีม{teams[t]} · ' if teams.get(t) else ""
             h = W.HTML(f'<div class="gp-item{" gp-done" if full else ""}"><span class="gp-no">{"✓" if full else i}</span>'
-                       f'<span class="gp-txt">{_e(t)}<small class="gp-prog{" ok" if full else ""}">{_e(state)}</small></span>'
+                       f'<span class="gp-txt">{_e(t)}<small class="gp-prog{" ok" if full else ""}">{_e(team + state)}</small></span>'
                        f'<span class="gp-cnt">{n:,} รุ่น · {_e(GP._money(v))}{per}</span></div>')
             b_go = W.Button(description="ยกเลิกการสั่ง" if full else "สั่งงานนี้", layout=W.Layout(width="auto"),
                             tooltip=("เอางานนี้ออกจาก ACTION ของทุกรุ่นในข้อนี้" if full else
@@ -3741,7 +3745,7 @@ def app(db=None):
         pmap = plan_state.get("pmap") or {}
         _DB.start_trace()
         try:
-            total = sum(GP.apply_action(_DB, plan_state["dec"], lab, sorted(p)) for lab, p in pmap.items())
+            total = GP.apply_all_actions(_DB, plan_state["dec"], pmap)
         except ValueError as ex:
             _DB.stop_trace()
             _DB.conn.rollback()

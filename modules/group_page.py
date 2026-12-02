@@ -213,6 +213,21 @@ def plan_map(db, m, d, scope):
     return cnt
 
 
+def plan_teams(db, m, d, scope):
+    """{ข้อความงาน: ทีมที่รับผิดชอบ} จาก product_action (การตลาด / จัดซื้อ / VM ...)"""
+    rows = db.query("SELECT a.action_text, a.team FROM product_action a "
+                    "JOIN product_health h ON h.product_id = a.product_id AND h.as_of_month_no = a.as_of_month_no "
+                    "JOIN product p ON p.product_id = a.product_id LEFT JOIN stock_now sn ON sn.product_id = a.product_id "
+                    "WHERE a.as_of_month_no = ? AND h.decision = ? AND " + scope, (m, d))
+    out = {}
+    for r in rows:
+        out.setdefault(label_of(r["action_text"]), TEAM_LABEL.get(r["team"], r["team"]))
+    return out
+
+
+TEAM_LABEL = {"VM": "หน้าร้าน (VM)"}
+
+
 def plan_items(db, m, d, scope, pmap=None):
     """งานที่ระบบสรุปจาก product_action: [(ข้อความ, จำนวนรุ่น, เงินที่เกี่ยวข้อง)]
     เรียงตามเงินที่งานนั้นแตะ (ของค้าง/ขายน้อย = มูลค่าของในคลัง · ขายดี/ต้องจับตา = ยอดขายต่อเดือน) แล้วจึงจำนวนรุ่น"""
@@ -264,6 +279,28 @@ def apply_action(db, d, label, pids, remove=False):
     if edits:
         save_products(db, d, edits)
     return len(edits)
+
+
+def apply_all_actions(db, d, pmap):
+    """เพิ่มงานที่ยังไม่มี แล้วบันทึกรายการที่ผ่านการตรวจพร้อมกัน"""
+    ensure_tables(db)
+    saved = saved_actions(db, d)
+    additions = {}
+    for label, pids in pmap.items():
+        for pid in pids:
+            additions.setdefault(pid, []).append(label)
+    edits = []
+    count = 0
+    for pid, labels in additions.items():
+        act, note = saved.get(pid, ("", ""))
+        items = _split(act)
+        missing = [label for label in labels if label not in items]
+        if missing:
+            edits.append((pid, SEP.join(items + missing), note))
+            count += len(missing)
+    if edits:
+        save_products(db, d, edits)
+    return count
 
 
 def export_csv(db, d):
