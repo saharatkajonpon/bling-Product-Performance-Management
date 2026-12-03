@@ -66,10 +66,12 @@ def menu_insights(db):
 
 def menu_backup(db):
     while True:
-        title("สำรองข้อมูล / ส่งออก / log")
+        title("สำรองข้อมูล / ส่งออก / log (Text File)")
         print("  1. สำรองทุกตารางเป็น CSV (backup/วันเวลา/)")
         print("  2. ส่งออกไฟล์ dump .sql (สำหรับส่งอาจารย์)")
         print("  3. ดู log 20 บรรทัดล่าสุด (logs/activity_log.txt)")
+        print("  4. ดูแถวเดิมที่สำรองก่อนแก้/ลบ (backup/deleted_rows.txt)")
+        print("  5. ส่งออกรูป ER Diagram (output/15-6_Bling_database.png)")
         print("  0. กลับ")
         c = ask("เลือก")
         if c == "0":
@@ -78,12 +80,21 @@ def menu_backup(db):
             folder, n = textlog.backup_tables(db)
             print(f"  ✅ สำรอง {n} แถว -> {folder}")
         elif c == "2":
-            name = ask("ชื่อไฟล์", "ลำดับพรีเซนต์_ชื่อกลุ่ม_database.sql")
+            name = ask("ชื่อไฟล์", "15-6_Bling_database.sql")
             out, n = textlog.export_dump(db, name)
             print(f"  ✅ {out} ({n} แถว)")
         elif c == "3":
             for line in textlog.read_log(20):
                 print("  " + line)
+        elif c == "4":
+            rows = textlog.read_deleted_rows(20)
+            for line in rows or ["(ยังไม่มีรายการใน backup/deleted_rows.txt)"]:
+                print("  " + line)
+        elif c == "5":
+            from modules.er_diagram import draw
+            out = draw(path("output", "15-6_Bling_database.png"))
+            textlog.log("ส่งออก ER Diagram", out)
+            print(f"  ✅ {out}")
         pause()
 
 
@@ -105,8 +116,10 @@ def menu_setup(db):
                 textlog.backup_tables(db) if db.table_exists("product") else None
                 db.drop_all()
                 db.run_file(path("sql", "01_schema.sql"))
-                textlog.log("สร้างฐานข้อมูลใหม่", "01_schema.sql")
-                print("  ✅ สร้างตารางแล้ว ต่อด้วยข้อ 2 นำเข้าข้อมูล")
+                if os.path.exists(path("sql", "02_overview_plan.sql")):
+                    db.run_file(path("sql", "02_overview_plan.sql"))
+                textlog.log("สร้างฐานข้อมูลใหม่", "01_schema.sql + 02_overview_plan.sql")
+                print("  ✅ สร้างตารางครบแล้ว ต่อด้วยข้อ 2 นำเข้าข้อมูล")
             elif c == "2":
                 folder = ask("โฟลเดอร์", path("data", "import"))
                 mode = ask("1 = ล้างข้อมูลเดิมแล้วนำเข้าใหม่ทั้งหมด · 2 = เพิ่มข้อมูลใหม่ต่อจากของเดิม (เช่น เดือนล่าสุด)", "2")
@@ -148,6 +161,11 @@ def main():
     textlog.log("เปิดโปรแกรม", f"{CFG['DB_ENGINE']}")
     if not db.table_exists("product"):
         print("  ยังไม่มีตาราง: ไปที่เมนู 9 > 1 สร้างฐานข้อมูล แล้ว 9 > 2 นำเข้าข้อมูล")
+    else:
+        try:
+            health.ensure_latest(db)
+        except Exception:  # noqa: BLE001
+            pass
     actions = {
         "1": views.overview, "2": views.product_card, "3": views.product_list,
         "4": menu_insights, "7": crud.menu, "8": menu_backup, "9": menu_setup,
@@ -183,7 +201,11 @@ def main():
                 present.show_er()
                 pause()
             elif c == "6":
-                rows = health.run_checks(db)
+                aud = health.audit_database(db)
+                section(f"ตรวจคุณภาพฐานข้อมูล (เกณฑ์ 5.c) · {aud['n_tables']} ตาราง · PK {aud['n_pk']} · FK {aud['n_fk']}")
+                table(aud["tables"], [("table", "ตาราง"), ("kind", "ประเภท"), ("rows", "แถว"), ("status", "สถานะ")])
+                section("ตรวจข้อความขัดกันทุกสินค้า (sql/16_checks.sql)")
+                rows = aud["conflicts"]
                 if rows:
                     table(rows, [("check_name", "ข้อขัดกัน"), ("product_id", "รหัส"), ("detail", "รายละเอียด")])
                 else:

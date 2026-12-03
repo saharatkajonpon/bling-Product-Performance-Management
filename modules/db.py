@@ -12,9 +12,11 @@ from datetime import date
 
 from modules.settings import CFG, ROOT
 
-# ลำดับตาราง: ลูกก่อนแม่ (ใช้ตอนลบ/ล้าง) · กลับลำดับ = แม่ก่อนลูก (ใช้ตอนนำเข้า)
+# ลำดับตาราง: ลูกก่อนแม่ (ใช้ตอนลบ/ล้าง) · กลับลำดับ = แม่ก่อนลูก (ใช้ตอนนำเข้า / backup / dump)
 TABLES_CHILD_FIRST = [
+    "calc_price_now", "calc_class", "calc_dcf", "calc_margin",
     "calc_fit", "calc_score", "calc_peer", "calc_base", "calc_life", "calc_month", "calc_param",
+    "group_product_action", "overview_action_plan", "team_feedback", "promo_price", "product_cost",
     "product_action", "product_health",
     "repeat_order", "display_branch", "stock_now", "stock_month",
     "sales_branch_month", "sales_month", "product",
@@ -151,8 +153,7 @@ class DB:
         return r["n"] > 0
 
     def drop_all(self):
-        # team_feedback / promo_price (ข้อมูลจากทีม) ผูก FK กับ product จึงต้องลบก่อน
-        for t in ["team_feedback", "promo_price", "product_cost", "calc_margin", "calc_dcf", "calc_class", "calc_price_now"] + TABLES_CHILD_FIRST:
+        for t in TABLES_CHILD_FIRST:
             self.execute(f"DROP TABLE IF EXISTS {t}")
 
 

@@ -1,6 +1,7 @@
 """
-er_diagram.py : วาดภาพ ER Diagram จากไฟล์ sql/01_schema.sql อัตโนมัติ (แก้ schema แล้ววาดใหม่ได้ทันที)
+er_diagram.py : วาดภาพ ER Diagram จากไฟล์ sql/01_schema.sql และ sql/02_overview_plan.sql อัตโนมัติ (ครบทั้ง 18 ตาราง)
 """
+import os
 import re
 
 import matplotlib
@@ -16,16 +17,21 @@ LAYOUT = {
     "product": (4.3, 9.6), "branch": (12.4, 9.6),
     "sales_month": (4.3, 5.4), "stock_month": (4.3, 2.2), "repeat_order": (0.2, 2.0),
     "sales_branch_month": (8.35, 9.6), "display_branch": (12.4, 6.6), "stock_now": (8.35, 6.2),
-    "product_health": (8.35, 3.6), "product_action": (12.4, 3.6), "team_feedback": (12.4, 1.25), "promo_price": (4.3, 0.15),
-    "product_cost": (0.2, -0.9),
+    "product_health": (8.35, 3.6), "product_action": (12.4, 3.6), "team_feedback": (12.4, 1.25),
+    "promo_price": (4.3, 0.15), "product_cost": (0.2, -0.9),
+    "group_product_action": (8.35, -0.9), "overview_action_plan": (12.4, -2.35),
 }
 W, ROW, HEAD = 3.6, 0.27, 0.42
 
 
 def parse_schema():
-    sql = open(path("sql", "01_schema.sql"), encoding="utf-8").read()
+    sql_parts = [open(path("sql", "01_schema.sql"), encoding="utf-8").read()]
+    p2 = path("sql", "02_overview_plan.sql")
+    if os.path.exists(p2):
+        sql_parts.append(open(p2, encoding="utf-8").read())
+    sql = "\n\n".join(sql_parts)
     tables = {}
-    for m in re.finditer(r"CREATE TABLE (\w+) \((.*?)\n\);", sql, re.S):
+    for m in re.finditer(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \((.*?)\n\);", sql, re.S):
         name, body = m.group(1), m.group(2)
         cols, pk, fks = [], set(), []
         for line in body.splitlines():
@@ -55,13 +61,14 @@ def parse_schema():
 
 def draw(out=None):
     t = parse_schema()
-    fig, ax = plt.subplots(figsize=(17, 13.6))
+    fig, ax = plt.subplots(figsize=(17, 14.8))
     ax.set_xlim(0, 16.3)
-    ax.set_ylim(-3.4, 10.4)
+    ax.set_ylim(-4.6, 10.4)
     ax.axis("off")
-    plt.rcParams["font.family"] = ["DejaVu Sans"]
     boxes = {}
     for name, (x, y) in LAYOUT.items():
+        if name not in t:
+            continue
         info = t[name]
         fk_cols = {c for c, _ in info["fks"]}
         cols = info["cols"]
@@ -101,9 +108,10 @@ def draw(out=None):
             ax.annotate("", xy=(ex, ey), xytext=(sx, sy),
                         arrowprops=dict(arrowstyle="-|>", color="#9a948a", lw=0.9,
                                         connectionstyle="arc3,rad=0", shrinkA=2, shrinkB=2, alpha=0.75))
-    ax.text(8.4, -3.1, "Product Health DB (MySQL 8) · PK = Primary Key · FK = Foreign Key · arrow: child -> parent"
-            " · calc_* working tables not shown", fontsize=9, color="#9a948a")
+    ax.text(8.15, -4.3, f"Product Health DB (MySQL 8 · {len(boxes)} tables) · PK = Primary Key · FK = Foreign Key · arrow: child -> parent"
+            " · calc_* working tables not shown", fontsize=9, color="#9a948a", ha="center")
     out = out or path("output", "ER_diagram.png")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, dpi=150, bbox_inches="tight")
     plt.close(fig)
     return out

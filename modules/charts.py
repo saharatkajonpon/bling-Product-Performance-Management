@@ -95,6 +95,30 @@ def paired_bars(labels, a, b, la, lb, title, ylabel, name, value_fmt="{:,.0f}"):
     return save(fig, name)
 
 
+def heatmap(row_labels, col_labels, matrix, title, name, xlabel="สถานะปัจจุบัน", ylabel="สถานะเมื่อ 3 เดือนก่อน"):
+    """ตารางความร้อน (Transition Matrix) แสดงการเปลี่ยนกลุ่มสินค้า + สร้างไฟล์ SVG แบบชี้ดูตัวเลข"""
+    svg_heatmap(row_labels, col_labels, matrix, title, name, xlabel, ylabel)
+    if not row_labels or not col_labels:
+        return None
+    fig, ax = plt.subplots(figsize=(7.6, 4.4))
+    vmax = max((max(r) for r in matrix if r), default=1) or 1
+    ax.imshow(matrix, cmap="YlOrBr", vmin=0, vmax=vmax, aspect="auto")
+    ax.set_xticks(range(len(col_labels)))
+    ax.set_xticklabels(col_labels, fontsize=9, color=INK)
+    ax.set_yticks(range(len(row_labels)))
+    ax.set_yticklabels(row_labels, fontsize=9, color=INK)
+    ax.set_xlabel(xlabel, color=MUTED, fontsize=9)
+    ax.set_ylabel(ylabel, color=MUTED, fontsize=9)
+    for i, r in enumerate(matrix):
+        row_sum = sum(r) or 1
+        for j, v in enumerate(r):
+            txt_color = "#FFFFFF" if v > vmax * 0.55 else INK
+            pct_val = 100.0 * v / row_sum
+            ax.text(j, i, f"{v:,}\n({pct_val:.0f}%)", ha="center", va="center", fontsize=8.5, color=txt_color)
+    ax.set_title(title, fontsize=12, color=INK, loc="left", pad=10)
+    return save(fig, name)
+
+
 def show_image(file_path, title=""):
     """เปิดรูป (เช่น ER diagram) ในหน้าต่างของ Python เอง ไม่ต้องเปิดโปรแกรมดูรูป"""
     import matplotlib.image as mpimg
@@ -217,6 +241,49 @@ def svg_paired(labels, a, b, la, lb, title, ylabel, name, value_fmt="{:,.0f}"):
                        f'<text x="{x + bw / 2:.1f}" y="{sy(v) - 5:.1f}" font-size="11" text-anchor="middle" fill="{INK}">{_esc(value_fmt.format(v))}</text>'
                        + _tip(x + bw / 2, sy(v) - 16, f"{lab} · {nm} : {value_fmt.format(v)}", W) + "</g>")
         out.append(f'<text x="{cx:.1f}" y="{H - B + 18}" font-size="11.5" text-anchor="middle" fill="#4A4848">{_esc(lab)}</text>')
+    _svg_save(name, out)
+
+
+def svg_heatmap(row_labels, col_labels, matrix, title, name, xlabel="สถานะปัจจุบัน", ylabel="สถานะเมื่อ 3 เดือนก่อน"):
+    if not row_labels or not col_labels:
+        return
+    W, L, T, B, R = 820, 128, 66, 52, 24
+    nrows, ncols = len(row_labels), len(col_labels)
+    cw = (W - L - R) / max(ncols, 1)
+    ch = 54
+    H = T + nrows * ch + B
+    vmax = max((max(r) for r in matrix if r), default=1) or 1
+    out = [
+        f'<svg class="pc" viewBox="0 0 {W} {H}" width="100%" style="max-width:{int(W * 1.05)}px" xmlns="http://www.w3.org/2000/svg">{_SVG_CSS}',
+        f'<text x="16" y="24" font-size="15" font-weight="600" fill="{INK}">{_esc(title)}</text>',
+        f'<text x="{L + (W - L - R) / 2:.0f}" y="{H - 12}" font-size="11.5" fill="#8A8785" text-anchor="middle">{_esc(xlabel)}</text>',
+        f'<text x="16" y="46" font-size="11" fill="#8A8785">{_esc(ylabel)} \\ {_esc(xlabel)}</text>',
+    ]
+    for j, cl in enumerate(col_labels):
+        cx = L + j * cw + cw / 2
+        out.append(f'<text x="{cx:.1f}" y="{T - 10}" font-size="12" font-weight="600" fill="{INK}" text-anchor="middle">{_esc(cl)}</text>')
+    for i, (rl, row) in enumerate(zip(row_labels, matrix)):
+        ry = T + i * ch
+        row_sum = sum(row) or 1
+        out.append(f'<text x="{L - 10}" y="{ry + ch / 2 + 4:.1f}" font-size="12" font-weight="600" fill="{INK}" text-anchor="end">{_esc(rl)}</text>')
+        for j, v in enumerate(row):
+            cx = L + j * cw
+            ratio = min(max(v / vmax, 0.0), 1.0)
+            # warm cream (#F7F3EC) -> amber-brown (#7C4A1F)
+            r_c = int(247 - ratio * (247 - 124))
+            g_c = int(243 - ratio * (243 - 74))
+            b_c = int(236 - ratio * (236 - 31))
+            fill = f"rgb({r_c},{g_c},{b_c})"
+            tc = "#FFFFFF" if ratio > 0.55 else INK
+            sub_tc = "#F4ECE2" if ratio > 0.55 else "#6F6860"
+            pct_v = 100.0 * v / row_sum
+            tip_txt = f"{rl} -> {col_labels[j]} : {v:,} ตัว ({pct_v:.1f}% ของกลุ่มเดิม)"
+            out.append(
+                f'<g class="b"><rect x="{cx + 3:.1f}" y="{ry + 3:.1f}" width="{cw - 6:.1f}" height="{ch - 6:.1f}" rx="8" fill="{fill}" stroke="#E6DDD1"/>'
+                f'<text x="{cx + cw / 2:.1f}" y="{ry + ch / 2 - 2:.1f}" font-size="13" font-weight="700" fill="{tc}" text-anchor="middle">{v:,}</text>'
+                f'<text x="{cx + cw / 2:.1f}" y="{ry + ch / 2 + 14:.1f}" font-size="10.5" fill="{sub_tc}" text-anchor="middle">({pct_v:.0f}%)</text>'
+                + _tip(cx + cw / 2, max(ry - 2, 34), tip_txt, W) + "</g>"
+            )
     _svg_save(name, out)
 
 

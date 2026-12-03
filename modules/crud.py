@@ -300,6 +300,101 @@ def _ensure_month(db, ym):
                    (m, no_to_ym(m), m // 12, m % 12 + 1))
 
 
+def manage_promo(db):
+    """CRUD ราคาโปรโมชั่นผ่าน CLI (เรียก modules/promo.py)"""
+    from modules import promo
+    promo.ensure_table(db)
+    section("จัดการราคาโปรโมชั่น (promo_price)")
+    act = ask("1=ดูรายการ 2=เพิ่ม 3=ลบ", "1")
+    if act == "1":
+        pid = ask("รหัสสินค้า (ว่าง = ทั้งหมด)", "").upper() or None
+        rows = promo.list_(db, pid=pid)
+        table(rows[:30], [("promo_id", "ID"), ("product_id", "รหัส"), ("promo_name", "รอบโปร"),
+                          ("start_date", "เริ่ม"), ("end_date", "สิ้นสุด"),
+                          ("normal_price", "ปกติ"), ("promo_price", "โปร"), ("discount_pct", "ลด%")],
+              {"normal_price": baht, "promo_price": baht})
+    elif act == "2":
+        pid = ask("รหัสสินค้า").upper()
+        name = ask("ชื่อรอบโปร")
+        s_d = ask("วันที่เริ่ม (YYYY-MM-DD)")
+        e_d = ask("วันที่สิ้นสุด (YYYY-MM-DD)")
+        np = ask_float("ราคาปกติ")
+        pp = ask_float("ราคาโปร")
+        promo.create(db, pid, name, s_d, e_d, np, pp)
+        log("เพิ่มราคาโปร", f"{pid} {name} {pp}")
+        print("  ✅ เพิ่มราคาโปรแล้ว")
+    elif act == "3":
+        oid = int(ask_float("ID ที่จะลบ"))
+        old = promo.get(db, oid)
+        if not old:
+            print("  ❌ ไม่พบ")
+            return
+        backup_rows("promo_price", [old], "ลบราคาโปร")
+        promo.delete(db, oid)
+        log("ลบราคาโปร", f"#{oid} {old['product_id']}")
+        print("  ✅ ลบแล้ว")
+
+
+def manage_repeat(db):
+    """CRUD รายการสั่งซื้อซ้ำ Repeat ผ่าน CLI (เรียก modules/repeat.py)"""
+    from modules import repeat
+    section("จัดการรอบสั่งซื้อ Repeat (repeat_order)")
+    act = ask("1=ดูรายการของสินค้า 2=เพิ่ม 3=ลบ", "1")
+    if act == "1":
+        pid = ask("รหัสสินค้า").upper()
+        rows = repeat.list_(db, pid)
+        table(rows, [("order_id", "ID"), ("product_id", "รหัส"), ("order_qty", "จำนวน"),
+                     ("first_eta", "กำหนดเข้า"), ("received_date", "รับจริง")])
+    elif act == "2":
+        pid = ask("รหัสสินค้า").upper()
+        qty = int(ask_float("จำนวน (ชิ้น)"))
+        eta = ask("กำหนดเข้า (YYYY-MM-DD)")
+        repeat.create(db, pid, qty, eta)
+        log("เพิ่ม Repeat", f"{pid} {qty} ชิ้น ETA {eta}")
+        print("  ✅ เพิ่ม Repeat และอัปเดต stock_now แล้ว")
+    elif act == "3":
+        oid = int(ask_float("order_id ที่จะลบ"))
+        old = repeat.get(db, oid)
+        if not old:
+            print("  ❌ ไม่พบ")
+            return
+        backup_rows("repeat_order", [old], "ลบ Repeat")
+        repeat.delete(db, oid)
+        log("ลบ Repeat", f"#{oid} {old['product_id']}")
+        print("  ✅ ลบแล้ว")
+
+
+def manage_feedback(db):
+    """CRUD ความเห็นทีมผ่าน CLI (เรียก modules/product_view.py)"""
+    from modules import product_view as pv
+    pv.ensure_feedback_table(db)
+    section("จัดการความเห็นทีม (team_feedback)")
+    act = ask("1=ดูความเห็นล่าสุด 2=เพิ่มความเห็น 3=ลบความเห็น", "1")
+    if act == "1":
+        rows = pv.fb_list(db)
+        table(rows[:30], [("feedback_id", "ID"), ("product_id", "รหัส"), ("decision_shown", "คำแนะนำ"),
+                          ("agree", "เห็นด้วย"), ("team", "ทีม"), ("reason", "เหตุผล")])
+    elif act == "2":
+        pid = ask("รหัสสินค้า").upper()
+        agree = 1 if ask("เห็นด้วยไหม (y/n)", "y").lower() == "y" else 0
+        sug = "" if agree else ask("คิดว่าควรเป็น (ดัน/จับตา/หยุด/เคลียร์)", "จับตา")
+        team = ask("ทีม (การตลาด/จัดซื้อ/VM/สาขา)", "การตลาด")
+        reason = ask("เหตุผล", "")
+        pv.fb_create(db, pid, agree, sug, team, reason)
+        log("เพิ่มความเห็นทีม", f"{pid} agree={agree} team={team}")
+        print("  ✅ บันทึกความเห็นแล้ว")
+    elif act == "3":
+        fid = int(ask_float("feedback_id ที่จะลบ"))
+        old = db.one("SELECT * FROM team_feedback WHERE feedback_id = ?", (fid,))
+        if not old:
+            print("  ❌ ไม่พบ")
+            return
+        backup_rows("team_feedback", [old], "ลบความเห็นทีม")
+        pv.fb_delete(db, fid)
+        log("ลบความเห็นทีม", f"#{fid} {old['product_id']}")
+        print("  ✅ ลบแล้ว")
+
+
 def menu(db):
     items = [
         ("1", "ค้นหา / ดูสินค้า (Read)", read_products),
@@ -310,6 +405,9 @@ def menu(db):
         ("6", "อัปเดตสต็อกวันนี้ (Update)", update_stock),
         ("7", "ลบยอดขาย 1 เดือน (Delete)", delete_sales_month),
         ("8", "ลบสินค้า (Delete)", delete_product),
+        ("9", "จัดการราคาโปรโมชั่น (promo_price CRUD)", manage_promo),
+        ("10", "จัดการรอบสั่งซื้อ Repeat (repeat_order CRUD)", manage_repeat),
+        ("11", "จัดการความเห็นทีม (team_feedback CRUD)", manage_feedback),
     ]
     while True:
         title("จัดการข้อมูล (CRUD)")

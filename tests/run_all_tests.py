@@ -75,6 +75,9 @@ def build():
         os.remove(p)
     db = DB("sqlite").connect()
     db.run_file(os.path.join(ROOT, "sql", "01_schema.sql"))
+    p2 = os.path.join(ROOT, "sql", "02_overview_plan.sql")
+    if os.path.exists(p2):
+        db.run_file(p2)
     counts = import_folder(db, TEST_DATA, replace=False)
     big = {t: n for t, n in counts.items() if t not in ("category", "blf_class", "branch", "calendar")}
     check(len(counts) >= 3 and all(n >= 30 for n in big.values()),
@@ -186,6 +189,36 @@ def main():
                  (r["product_id"], r["month_no"]))["qty"]
     check(after == before + 1 and upd == r["qty"] + 7 and db.one("SELECT COUNT(*) AS n FROM product")["n"] > 0,
           f"เพิ่มเดือนใหม่ 1 แถว + แก้แถวเดิม โดยข้อมูลอื่นยังอยู่ครบ ({before:,} -> {after:,} แถว)")
+    print("9) ตรวจส่วนเชื่อมต่อ Integrated System (ER 18 ตาราง · Audit 5.c · Insight 6 สถิติ/กราฟ · Dump ตารางทีม)")
+    from modules import er_diagram, promo, product_view as pv
+    from modules.health import audit_database
+    er_path = er_diagram.draw(os.path.join(ROOT, "output", "15-6_Bling_database.png"))
+    parsed = er_diagram.parse_schema()
+    check(os.path.exists(er_path) and len(parsed) >= 18 and "group_product_action" in parsed and "overview_action_plan" in parsed,
+          f"ER Diagram ครบ {len(parsed)} ตาราง และบันทึกไฟล์ภาพสำเร็จ ({os.path.basename(er_path)})")
+    aud = audit_database(db)
+    check(aud["pass_table_count"] and aud["pass_main_rows"] and aud["pass_conflicts"],
+          f"Data Quality Audit ผ่านเกณฑ์ 5.c ({aud['n_tables']} ตาราง · PK {aud['n_pk']} · FK {aud['n_fk']})")
+    check(r6.get("chi2") is not None and r6["chi2"]["p"] < 0.05,
+          f"Insight 6 Chi-square test ทำงาน (chi2={r6['chi2']['chi2']:.2f}, p={r6['chi2']['p']:.4g})" if r6.get("chi2") else "Insight 6 Chi-square test")
+    # ทดสอบว่า dump เก็บตาราง CRUD ทีม (promo_price + team_feedback + overview_action_plan) ครบจริง
+    sample_pid = db.one("SELECT product_id FROM product LIMIT 1")["product_id"]
+    promo.create(db, sample_pid, "TEST_PROMO", "2026-10-01", "2026-10-31", 1000, 800, "test")
+    pv.fb_create(db, sample_pid, 1, "", "การตลาด", "test_fb")
+    db.execute("INSERT OR REPLACE INTO overview_action_plan (group_key, task_key, note, is_done) VALUES ('good','c_test','note',0)")
+    out2, n_rows2 = textlog.export_dump(db, "_test_dump_team.sql")
+    db3 = sqlite3.connect(":memory:")
+    _add_mysql_functions(db3)
+    for stmt in split_sql(open(out2, encoding="utf-8").read()):
+        if stmt.strip().upper().startswith("SET "):
+            continue
+        db3.execute(_to_sqlite(stmt))
+    c_pr = db3.execute("SELECT COUNT(*) FROM promo_price").fetchone()[0]
+    c_fb = db3.execute("SELECT COUNT(*) FROM team_feedback").fetchone()[0]
+    c_pl = db3.execute("SELECT COUNT(*) FROM overview_action_plan").fetchone()[0]
+    check(c_pr == 1 and c_fb == 1 and c_pl == 1,
+          f"Dump เก็บตาราง CRUD ทีมครบ (promo_price={c_pr}, team_feedback={c_fb}, overview_action_plan={c_pl})")
+    os.remove(out2)
     print("\n" + ("✅ ผ่านทุกข้อ" if not fails else f"❌ ไม่ผ่าน {len(fails)} ข้อ: " + "; ".join(fails)))
     return 1 if fails else 0
 

@@ -27,7 +27,7 @@ def show_er():
         from modules.er_diagram import draw
         p = draw()
     charts.show_image(p, "ER Diagram · Product Performance Management (MySQL)")
-    print("  🗂️ 13 ตาราง · ตารางหลัก product เชื่อมกับยอดขาย สต็อก ตัวโชว์ รอบสั่ง ด้วย Foreign Key")
+    print("  🗂️ 18 ตาราง · ตารางหลัก product เชื่อมกับยอดขาย สต็อก ตัวโชว์ รอบสั่ง โปร ความเห็น และแผนงาน ด้วย Foreign Key")
     print("  📅 calendar เก็บเดือนเป็นเลข month_no เพื่อบวกลบเดือนใน SQL ได้ง่าย")
     print("  🧮 product_health / product_action = ผลลัพธ์ที่ SQL คิดให้ 1 แถวต่อสินค้าต่อรอบ")
 
