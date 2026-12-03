@@ -19,8 +19,6 @@ __pycache__/
 
 # ---- กันเพิ่มก่อนขึ้น GitHub (public) ----
 /bling_code_backup/
-/images/products/
-/images/brand/
 /docs/*.pdf
 CLAUDE.md
 # ข้อมูลทีม (ได้จากข้อมูลจริง) ยังไม่ขึ้น จนกว่าจะแปลงข้อมูลตามขั้นที่ 4 เสร็จ
