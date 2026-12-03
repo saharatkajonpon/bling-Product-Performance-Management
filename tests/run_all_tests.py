@@ -30,6 +30,10 @@ from modules.health import run_analysis, run_checks  # noqa: E402
 from modules import insights, textlog  # noqa: E402
 
 TEST_DATA = os.path.join(ROOT, "tests", "test_import")
+if not (os.path.isdir(TEST_DATA) and any(f.endswith(".csv") for f in os.listdir(TEST_DATA))):
+    # เครื่องที่เพิ่ง clone จาก GitHub ยังไม่มีข้อมูลทดสอบ: สร้างข้อมูลจำลองชุดเดิม (seed คงที่ ได้ไฟล์เหมือนกันทุกเครื่อง)
+    import runpy
+    runpy.run_path(os.path.join(ROOT, "tests", "make_test_data.py"), run_name="__main__")
 RESERVED = {"rank", "groups", "lead", "lag", "row", "rows", "key", "range", "window", "over", "system",
             "first_value", "last_value", "cume_dist", "percent_rank", "dense_rank", "ntile", "row_number",
             "interval", "div", "mod", "order", "group", "status_", "condition", "rule"}
