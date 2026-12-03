@@ -6,6 +6,7 @@ ACTION PLAN  = งานที่ระบบสรุปจากผล SQL 15_
 """
 import datetime
 import math
+from html import escape
 
 VAT = 1.07
 PAGE = 20
@@ -109,29 +110,55 @@ def stats(db, m, scope):
 
 
 def trend(db, m, d, scope, months=12):
-    """ยอดขาย (ไม่รวม VAT) · กำไรขั้นต้น · สต็อกต้นเดือน รวมทั้งกลุ่ม ย้อนหลัง 12 เดือน"""
+    """แนวโน้มของรุ่นที่อยู่ในกลุ่มปัจจุบัน แยกเดือนไม่มีข้อมูลออกจากยอดศูนย์"""
     cost = _has_cost(db)
     ids = "SELECT h.product_id " + _base(scope) + " AND h.decision = ?"
     lo = m - months + 1
     sales = db.query("SELECT s.month_no, SUM(s.sales_baht) AS baht, "
-                     + ("SUM(s.qty * COALESCE(pc.coi, 0)) AS cogs, SUM(CASE WHEN pc.coi > 0 THEN s.sales_baht ELSE 0 END) AS baht_c "
-                        if cost else "0 AS cogs, 0 AS baht_c ")
+                     + ("SUM(CASE WHEN pc.coi > 0 THEN s.qty * pc.coi ELSE 0 END) AS cogs, "
+                        "SUM(CASE WHEN pc.coi > 0 THEN s.sales_baht ELSE 0 END) AS baht_c, "
+                        "SUM(CASE WHEN pc.coi > 0 THEN 1 ELSE 0 END) AS cost_n "
+                        if cost else "0 AS cogs, 0 AS baht_c, 0 AS cost_n ")
                      + "FROM sales_month s " + ("LEFT JOIN product_cost pc ON pc.product_id = s.product_id " if cost else "")
                      + "WHERE s.month_no BETWEEN ? AND ? AND s.product_id IN (" + ids + ") GROUP BY s.month_no",
                      (lo, m, m, d))
+    recorded_sales = {r["month_no"] for r in db.query(
+        "SELECT DISTINCT month_no FROM sales_month WHERE month_no BETWEEN ? AND ?", (lo, m))}
     stock = db.query("SELECT st.month_no, SUM(st.stock_begin) AS q FROM stock_month st "
                      "WHERE st.month_no BETWEEN ? AND ? AND st.product_id IN (" + ids + ") GROUP BY st.month_no",
                      (lo, m, m, d))
-    cal = {r["month_no"]: r["ym"] for r in db.query("SELECT month_no, ym FROM calendar WHERE month_no BETWEEN ? AND ?", (lo, m))}
+    cal = {r["month_no"]: r["ym"] for r in db.query(
+        "SELECT month_no, ym FROM calendar WHERE month_no BETWEEN ? AND ?", (lo, m))}
     s = {r["month_no"]: r for r in sales}
     q = {r["month_no"]: float(r["q"] or 0) for r in stock}
     out = []
     for no in range(lo, m + 1):
+        ym = cal.get(no)
+        if ym is None:
+            continue
         r = s.get(no) or {}
-        baht = float(r.get("baht") or 0) / VAT
-        profit = (float(r.get("baht_c") or 0) / VAT - float(r.get("cogs") or 0)) if cost else None
-        out.append({"ym": cal.get(no, str(no)), "sales": baht, "profit": profit, "stock": q.get(no)})
+        baht = float(r.get("baht") or 0) / VAT if no in recorded_sales else None
+        profit = float(r["baht_c"]) / VAT - float(r["cogs"]) if r.get("cost_n") else None
+        out.append({"ym": str(ym), "sales": baht, "profit": profit, "stock": q.get(no)})
     return out, cost
+
+
+TASK_PAGE = 25
+TASK_SQL = ("FROM group_product_action g JOIN product p ON p.product_id = g.product_id "
+            "WHERE (g.action_text <> '' OR g.note <> '')")
+
+
+def task_rows(db, group, page):
+    """รายการที่บันทึกอยู่จริง แสดงได้ทั้งงานจากปุ่มสั่งงานและที่ทีมพิมพ์เอง"""
+    if not db.table_exists("group_product_action"):
+        return [], 0
+    source = TASK_SQL + (" AND g.group_key = ?" if group else "")
+    args = (group,) if group else ()
+    total = db.one("SELECT COUNT(*) AS n " + source, args)["n"]
+    rows = db.query("SELECT g.group_key, g.product_id, p.product_name, p.status, g.action_text, g.note, g.updated_at "
+                    + source + " ORDER BY g.updated_at DESC, g.product_id, g.group_key LIMIT ? OFFSET ?",
+                    (*args, TASK_PAGE, page * TASK_PAGE))
+    return rows, int(total)
 
 
 def insight(db, m, d, scope):
@@ -149,8 +176,8 @@ def insight(db, m, d, scope):
     value, joins, has_cost = valuation(db)
     basis = "ต้นทุนเมื่อมีข้อมูล · ที่เหลือใช้ราคาขายประมาณ" if has_cost else "ประมาณจากราคาขาย"
     tr, _ = trend(db, m, d, scope, 6)
-    last3 = sum(x["sales"] for x in tr[-3:])
-    prev3 = sum(x["sales"] for x in tr[:3])
+    last3 = sum(x["sales"] or 0 for x in tr[-3:])
+    prev3 = sum(x["sales"] or 0 for x in tr[:3])
     chg = (100 * (last3 / prev3 - 1)) if prev3 else None
     chg_txt = (f"ยอดขายรวมทั้งกลุ่ม (บาท) 3 เดือนหลังนี้{'เพิ่มขึ้น' if chg >= 0 else 'ลดลง'} <b>{abs(chg):.0f}%</b> จาก 3 เดือนก่อนหน้านั้น"
                if chg is not None else "")
@@ -415,45 +442,102 @@ def save_products(db, d, edits):
     return len(up)
 
 
-def chart_svg(points, has_cost):
-    """กราฟเส้น 3 เส้น: ยอดขาย · กำไร (แกนซ้าย บาท) และสต็อก (แกนขวา ชิ้น · เส้นประ)"""
-    W, H, L, R, T, B = 560, 230, 56, 52, 16, 34
-    n = len(points)
-    if not n:
-        return '<div class="muted">ไม่มีข้อมูลรายเดือน</div>'
-    money = [p["sales"] for p in points] + [p["profit"] or 0 for p in points if has_cost]
-    mmax = max(money + [1]) * 1.1
-    mmin = min(money + [0])
-    qmax = max([p["stock"] or 0 for p in points] + [1]) * 1.1
-    x = lambda i: L + (W - L - R) * (i / max(1, n - 1))  # noqa: E731
-    ym_ = lambda v: T + (H - T - B) * (1 - (v - mmin) / ((mmax - mmin) or 1))  # noqa: E731
-    yq = lambda v: T + (H - T - B) * (1 - v / qmax)  # noqa: E731
-    out = [f'<svg class="gp-chart" viewBox="0 0 {W} {H}" role="img" aria-label="กราฟยอดขาย กำไร และสต็อกรายเดือน">']
-    for k in range(5):
-        v = mmin + (mmax - mmin) * k / 4
-        y = ym_(v)
-        out.append(f'<line x1="{L}" x2="{W - R}" y1="{y:.1f}" y2="{y:.1f}" class="gp-gl"/>'
-                   f'<text x="{L - 6}" y="{y + 4:.1f}" text-anchor="end" class="gp-ax">{_short(v)}</text>'
-                   f'<text x="{W - R + 6}" y="{yq(qmax * k / 4) + 4:.1f}" class="gp-ax">{_n(qmax * k / 4)}</text>')
-    for i, p in enumerate(points):
-        if i % 2 == 0 or i == n - 1:
-            out.append(f'<text x="{x(i):.1f}" y="{H - 10}" text-anchor="middle" class="gp-ax">{p["ym"][2:]}</text>')
+def clear_group_actions(db, d, pids=None):
+    """ล้างค่า ACTION และ NOTE ในตารางสินค้าของกลุ่ม (ถ้าส่ง pids จะล้างเฉพาะรุ่นที่กรองอยู่)"""
+    ensure_tables(db)
+    g = GROUP_KEY[d]
+    if pids is not None:
+        pids = [str(p) for p in pids if p]
+        if not pids:
+            return 0
+        ph = ",".join("?" * len(pids))
+        n = db.execute(f"DELETE FROM group_product_action WHERE group_key = ? AND product_id IN ({ph})", [g] + pids)
+    else:
+        n = db.execute("DELETE FROM group_product_action WHERE group_key = ?", (g,))
+    db.conn.commit()
+    return n
 
-    def line(vals, cls, fy):
-        pts = " ".join(f"{x(i):.1f},{fy(v):.1f}" for i, v in enumerate(vals) if v is not None)
-        dots = "".join(f'<circle cx="{x(i):.1f}" cy="{fy(v):.1f}" r="2.6" class="{cls}-dot"/>'
-                       for i, v in enumerate(vals) if v is not None)
-        return f'<polyline points="{pts}" class="{cls}"/>{dots}'
-    out.append(line([p["sales"] for p in points], "gp-sales", ym_))
-    if has_cost:
-        out.append(line([p["profit"] for p in points], "gp-profit", ym_))
-    out.append(line([p["stock"] for p in points], "gp-stock", yq))
-    out.append("</svg>")
-    legend = ('<div class="gp-legend"><span><i class="gp-k gp-k-sales"></i>ยอดขาย (บาท ไม่รวม VAT)</span>'
-              + ('<span><i class="gp-k gp-k-profit"></i>กำไรขั้นต้น (บาท)</span>' if has_cost else "")
-              + '<span><i class="gp-k gp-k-stock"></i>สต็อกต้นเดือน (ชิ้น · แกนขวา)</span></div>')
-    note = "" if has_cost else '<div class="muted small">ไม่มีข้อมูลต้นทุนในฐานนี้ จึงยังแสดงเส้นกำไรไม่ได้</div>'
-    return "".join(out) + legend + note
+
+def clear_group_plan(db, d):
+    """ล้างค่าทั้งหมดในกล่อง Action Plan ของกลุ่ม (งานที่สั่งไว้ทั้งหมด + งานที่ทีมเพิ่มเอง)"""
+    ensure_tables(db)
+    g = GROUP_KEY[d]
+    n_prod = db.execute("DELETE FROM group_product_action WHERE group_key = ?", (g,))
+    n_custom = db.execute("DELETE FROM overview_action_plan WHERE group_key = ? AND task_key LIKE ?",
+                          (g, CUSTOM + "%"))
+    db.conn.commit()
+    return n_prod, n_custom
+
+
+def chart_svg(points, has_cost):
+    """กราฟย่อยแยกหน่วย ใช้แกนเดือนตรงกัน และเปิดดูค่ารายเดือนได้"""
+    if not points:
+        return '<p>ไม่มีข้อมูลรายเดือนในช่วงที่เลือก</p>'
+    width, left, right, top, bottom = 600, 65, 20, 18, 104
+    n = len(points)
+    colors = [("sales", "ยอดขายไม่รวม VAT", "บาท", "#ef85d0"),
+              ("profit", "กำไรขั้นต้น", "บาท", "#80e7cd"),
+              ("stock", "สต็อกต้นเดือน", "ชิ้น", "#ffd683")]
+    series = [spec for spec in colors if any(point[spec[0]] is not None for point in points)]
+    pace = 3 if n <= 12 else 6 if n <= 24 else 9
+    period = escape(str(points[0]["ym"])) + " ถึง " + escape(str(points[-1]["ym"]))
+
+    def position(i):
+        return left + (width - left - right) * i / max(1, n - 1)
+
+    def amount(value, unit):
+        return "ไม่มีข้อมูล" if value is None else f"{value:,.0f} {unit}"
+
+    charts = []
+    for key, label, unit, color in series:
+        values = [p[key] for p in points if p[key] is not None]
+        low = min([0] + values)
+        high = max([1] + values) * 1.04
+
+        def height(value):
+            return bottom - (bottom - top) * (value - low) / (high - low)
+
+        out = [f'<section class="gp-series"><div class="gp-series-head" style="--series-color:{color}">'
+               f'<b>{label}</b><span>{escape(str(points[-1]["ym"]))} · {amount(points[-1][key], unit)}</span></div>',
+               f'<svg class="gp-chart" viewBox="0 0 {width} 133" role="group" aria-label="{label} ({unit})">']
+        for v in (low, (low + high) / 2, high):
+            y = height(v)
+            out.append(f'<line class="gp-gl" x1="{left}" x2="{width-right}" y1="{y:.2f}" y2="{y:.2f}"/>'
+                       f'<text class="gp-ax" x="{left-8}" y="{y+4:.2f}" text-anchor="end">{_short(v)}</text>')
+        path = []
+        dots = []
+        previous = False
+        for i, month in enumerate(points):
+            x = position(i)
+            label_month = escape(str(month["ym"]))
+            if i == 0 or i == n - 1 or (i % pace == 0 and n - 1 - i >= pace - 1):
+                out.append(f'<text class="gp-ax" x="{x:.2f}" y="124" text-anchor="middle">{label_month}</text>')
+            value = month[key]
+            if value is None:
+                previous = False
+                continue
+            y = height(value)
+            path.append(f'{"L" if previous else "M"} {x:.2f} {y:.2f}')
+            previous = True
+            detail = f'{label_month} · {label} {amount(value, unit)}'
+            dots.append(f'<circle class="gp-point" cx="{x:.2f}" cy="{y:.2f}" r="3" fill="{color}" '
+                        f'role="img" aria-label="{detail}"><title>{detail}</title></circle>')
+        if path:
+            out.append(f'<path class="gp-curve gp-curve-{key}" pathLength="1" d="{" ".join(path)}" stroke="{color}"/>')
+        charts.append("".join(out + dots + ["</svg></section>"]))
+    rows = "".join(
+        f'<tr><th scope="row">{escape(str(point["ym"]))}</th>'
+        + "".join(f'<td>{amount(point[key], unit)}</td>' for key, _, unit, _ in series) + '</tr>'
+        for point in reversed(points))
+    columns = "".join(f'<th scope="col">{label}</th>' for _, label, _, _ in series)
+    if not series:
+        return f'<p>ไม่มีข้อมูลในช่วง {period}</p>'
+    note = ("กำไรแสดงเฉพาะรายการที่มีต้นทุน" if has_cost and any(x[0]=="profit" for x in series)
+            else "ยังไม่มีข้อมูลต้นทุนเพียงพอสำหรับแสดงกำไร")
+    return (f'<div class="gp-chart-range">ข้อมูล {period} · อิงรุ่นในกลุ่มปัจจุบัน</div>'
+            + "".join(charts) + f'<p class="gp-chart-note">{note} · กราฟเว้นช่วงเมื่อไม่มีข้อมูล</p>'
+            + f'<details class="gp-chart-data"><summary>ดูตัวเลขรายเดือน</summary><div class="gp-chart-scroll">'
+            f'<table><thead><tr><th scope="col">เดือน</th>{columns}</tr></thead><tbody>{rows}</tbody></table></div></details>')
 
 
 def _n(v):

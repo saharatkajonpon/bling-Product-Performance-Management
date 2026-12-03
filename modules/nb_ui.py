@@ -940,10 +940,21 @@ def overview_visual(db=None):
                f'<div class="ov-glass" data-code="ov-cats"><div class="ov-g-head"><b>ของค้างอยู่หมวดไหน</b>'
                f'<span>เรียงตามมูลค่าของค้าง · เริ่มระบายจากบนสุด</span></div>'
                f'{cat_rows}<div class="ov-g-foot">{_more(cat_note, "คิดมูลค่าอย่างไร")}</div></div></div>')
+    _ov_pri_ic = (
+        '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"/><path d="M4 12l8 4.5 8-4.5"/>'
+        '<path d="M4 16.5L12 21l8-4.5"/></svg>'
+    )
     priority = (
         f'<button type="button" class="ov-priority" data-code="ov-cats" {_bus_attr("plan:เคลียร์")}>'
+        f'<span class="ov-pri-ic" aria-hidden="true">{_ov_pri_ic}</span>'
+        f'<span class="ov-pri-body">'
         f'<strong>เริ่มระบายจากหมวด {_e(cats[0]["cat"])}</strong>'
-        f'<span>มีมูลค่าของค้างสูงสุดในตาราง · {_n(cats[0]["n"])} รุ่น · เปิดแผนงาน →</span></button>'
+        f'<i class="ov-pri-bar" aria-hidden="true"></i>'
+        f'<span>มูลค่าของค้างสูงสุดในพอร์ต · {_n(cats[0]["n"])} รุ่น · ฿{float(cats[0]["v"] or 0) / 1e6:,.1f} ล้าน</span>'
+        f'</span>'
+        f'<span class="ov-pri-cta">เปิดแผนงาน →</span></button>'
         if cats else ""
     )
     _show(f'<div class="ov-sec is-pie">{head}{priority}{pie_box}</div>')
@@ -1647,6 +1658,7 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .ppm-nav.has-icon::before{
  content:"";width:15px;height:15px;flex:0 0 15px;background:currentColor;mask:var(--ppm-nav-icon) center/contain no-repeat}
 .ppm-nav-data{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M4 4h12v12H4z M4 8h12 M9 8v8%22%2F%3E%3C%2Fsvg%3E")}
+.ppm-nav-task{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 3H4v14h12V3h-3 M7 2h6v3H7z M7 9l1.5 1.5L12 7 M7 14h6'/%3E%3C/svg%3E")}
 .ppm-nav-prod{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M10 2.8 17 6.6v7L10 17.4l-7-3.8v-7z M3 6.6l7 3.8 7-3.8 M10 10.4v7%22%2F%3E%3C%2Fsvg%3E")}
 .ppm-nav-promo{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M2.8 4.2v5.3l7.1 7.1 6.7-6.7-7.1-7.1H4.2a1.4 1.4 0 0 0-1.4 1.4z M6.2 6.2h.1%22%2F%3E%3C%2Fsvg%3E")}
 .ppm-nav-fb{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M3 4.5h14v9H9l-4 3v-3H3z M6.5 8h7 M6.5 10.5h4.5%22%2F%3E%3C%2Fsvg%3E")}
@@ -1855,11 +1867,34 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
  border:1px solid rgba(255,255,255,.85);box-shadow:0 10px 30px rgba(20,20,20,.07),inset 0 1px 0 rgba(255,255,255,.9)}
 .ov-glass:before{content:'';position:absolute;inset:-40% -20% auto auto;width:60%;height:120%;pointer-events:none;
  background:radial-gradient(closest-side,rgba(255,255,255,.55),transparent);transform:rotate(18deg)}
-.ov-priority{display:grid;gap:4px;text-align:left;width:100%;margin:0 0 16px;padding:12px 16px;
- font:inherit;color:var(--pearl-ink);background:var(--pearl-card);border:1px solid var(--pearl-line);
- border-left:4px solid #0EA5E9;border-radius:10px;cursor:pointer}
-.ov-priority span{color:var(--pearl-muted);font-size:12px}
-.ov-priority:hover{border-color:#0EA5E9}
+.ov-priority{position:relative;display:flex;align-items:center;gap:16px;text-align:left;width:100%;margin:0 0 18px;
+ padding:16px 22px;font:inherit;color:var(--pearl-ink);border-radius:20px;cursor:pointer;overflow:hidden;
+ background:linear-gradient(180deg,#FFFFFF 0%,#FAFBFD 58%,#F0F7FD 100%);
+ border:1px solid rgba(14,165,233,.22);
+ box-shadow:0 12px 30px -16px rgba(14,116,184,.20),0 2px 6px rgba(15,23,42,.04),inset 0 1px 0 rgba(255,255,255,.98),inset 0 -1px 0 rgba(14,165,233,.12);
+ transition:transform .2s cubic-bezier(.22,.72,.24,1),box-shadow .22s ease,border-color .2s ease}
+.ov-priority::before{content:'';position:absolute;top:0;left:50%;transform:translateX(-50%);width:54%;height:2px;pointer-events:none;
+ background:linear-gradient(90deg,transparent,rgba(56,189,248,.85),rgba(14,165,233,.95),rgba(56,189,248,.85),transparent);
+ box-shadow:0 0 16px 2px rgba(14,165,233,.32)}
+.ov-priority::after{content:'';position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:38%;height:1px;pointer-events:none;
+ background:linear-gradient(90deg,transparent,rgba(14,165,233,.45),transparent)}
+.ov-priority:hover{transform:translateY(-2px);border-color:rgba(14,165,233,.45);
+ box-shadow:0 18px 36px -16px rgba(14,116,184,.28),0 4px 10px rgba(15,23,42,.05),inset 0 1px 0 #FFFFFF}
+.ov-pri-ic{flex:none;width:46px;height:46px;border-radius:14px;display:inline-flex;align-items:center;justify-content:center;
+ color:#0284C7;background:linear-gradient(180deg,#FFFFFF 0%,#EAF5FE 100%);
+ border:1px solid rgba(14,165,233,.22);box-shadow:0 6px 14px -8px rgba(14,116,184,.35),inset 0 1px 0 #FFFFFF}
+.ov-pri-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.ov-pri-body strong{font-size:15.5px;font-weight:700;letter-spacing:-.01em;color:var(--pearl-ink);line-height:1.3}
+.ov-pri-bar{display:block;width:28px;height:3px;border-radius:99px;background:linear-gradient(90deg,#0EA5E9,#38BDF8);box-shadow:0 0 8px rgba(14,165,233,.35)}
+.ov-pri-body span{color:var(--pearl-muted);font-size:12.5px;line-height:1.4}
+.ov-pri-cta{flex:none;padding:8px 16px;border-radius:999px;font-size:12.5px;font-weight:600;color:#0369A1;
+ background:linear-gradient(180deg,#FFFFFF 0%,#EDF6FE 100%);border:1px solid rgba(14,165,233,.28);
+ box-shadow:0 2px 6px rgba(14,116,184,.08);transition:background .18s,color .18s,border-color .18s,box-shadow .18s}
+.ov-priority:hover .ov-pri-cta{background:#0284C7;color:#FFFFFF;border-color:#0284C7;box-shadow:0 6px 14px -6px rgba(2,132,199,.55)}
+.ppm-shell.theme-dark .ov-priority{background:linear-gradient(180deg,#1B212C 0%,#131822 100%);border-color:rgba(56,189,248,.28);
+ box-shadow:0 12px 30px -14px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08)}
+.ppm-shell.theme-dark .ov-pri-ic{color:#38BDF8;background:linear-gradient(180deg,rgba(56,189,248,.16),rgba(14,165,233,.06));border-color:rgba(56,189,248,.3)}
+.ppm-shell.theme-dark .ov-pri-cta{color:#BAE6FD;background:rgba(56,189,248,.12);border-color:rgba(56,189,248,.32)}
 .ov-g-row:disabled{cursor:default}
 .ov-g-sep{margin:8px 10px 0;padding-top:10px;border-top:1px dashed var(--pearl-line);font-size:12px;color:var(--pearl-muted)}
 .ov-g-rest b,.ov-g-rest .ov-g-num{opacity:.8}
@@ -1901,22 +1936,58 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .gp-col{gap:18px;min-width:0;overflow:visible !important}
 .gp-card{background:var(--pearl-card);border:1px solid var(--pearl-line);border-radius:18px;padding:20px 22px;box-shadow:var(--pearl-shadow);box-sizing:border-box;overflow:visible !important}
 .gp-h{margin:0 0 2px !important;font-size:18px;letter-spacing:.02em;color:var(--pearl-ink)}
-.gp-ins{border-top:4px solid var(--plan-color)}
-.gp-facts{margin:14px 0;padding-left:18px;line-height:1.65;color:var(--pearl-ink)}
-.gp-facts li{margin-bottom:8px}
-.gp-rec{background:var(--pearl-inset);border:1px solid var(--pearl-line);border-left:4px solid var(--plan-color);border-radius:12px;padding:12px 14px}
-.gp-rec b{display:block;font-size:13px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
+.gp-card.gp-ins,.gp-card.gp-chart-card{color:#f4eef8;border-color:#40324d}
+.gp-card.gp-ins{
+ background:radial-gradient(ellipse at 98% 0, #2f2236 0%, transparent 57%),linear-gradient(145deg,#191321,#120e1b);
+ border-color:#bc9958;padding:22px 24px;box-shadow:inset 0 0 0 4px #191321,inset 0 0 0 5px #7d6037,0 10px 30px #24162626
+}
+.gp-ins .gp-h,.gp-chart-card .gp-h{color:#fff7ff;padding-right:30px;letter-spacing:0}
+.gp-ins .gp-h{margin-bottom:10px !important}
+.gp-ins .gp-h::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;
+ background:var(--plan-color);box-shadow:0 0 8px color-mix(in srgb,var(--plan-color),transparent 30%);margin:0 8px 2px 0}
+.gp-ins .gp-h + .gp-facts::before{content:none}
+.gp-rec{margin-bottom:17px;background:#ffffff0b;border:1px solid #ffffff23;
+ border-radius:9px;padding:12px 14px;color:#faf1e2}
 .gp-rec p{margin:0;line-height:1.6}
-.gp-chart{width:100%;height:auto;margin-top:8px}
-.gp-chart .gp-gl{stroke:var(--pearl-line);stroke-width:1}
-.gp-ax{font-size:10px;fill:var(--pearl-muted)}
-.gp-sales,.gp-profit,.gp-stock{fill:none;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
-.gp-sales{stroke:#2563EB}.gp-sales-dot{fill:#2563EB}
-.gp-profit{stroke:#16A34A}.gp-profit-dot{fill:#16A34A}
-.gp-stock{stroke:#F59E0B;stroke-dasharray:5 4}.gp-stock-dot{fill:#F59E0B}
-.gp-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--pearl-muted);margin-top:6px}
-.gp-k{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
-.gp-k-sales{background:#2563EB}.gp-k-profit{background:#16A34A}.gp-k-stock{background:#F59E0B}
+.gp-facts{margin:8px 0 0;padding-left:18px;line-height:1.65;color:#e5dbea}
+.gp-facts li{margin-bottom:8px}
+.gp-facts li:last-child{margin-bottom:0}
+.gp-facts li::marker{color:#d8b370}
+.gp-facts b{color:#ffe2ad}
+.gp-card.gp-chart-card{background:radial-gradient(ellipse at 80% 0,#382042 0%,transparent 70%),#1a1526}
+.gp-chart-card .gp-max-b{background:#30243e;border-color:#675877;color:#fbf0ff}
+.gp-chart-card .gp-max-b:hover,.gp-chart-card .gp-max-b:focus-visible{border-color:#ffe2ad;outline-color:#ffe2ad}
+.gp-chart-card{gap:6px}
+.gp-chart-card .widget-label{color:#d7c9e0 !important}
+.gp-chart-card .widget-dropdown select{background:#30243e !important;color:#fbf0ff !important;border-color:#675877 !important}
+.gp-chart-range,.gp-chart-note{font-size:12px;color:#d7c9e0;margin:3px 0 8px}
+.gp-series{border-top:1px solid #ffffff22;padding:9px 0 2px}
+.gp-series-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline;font-size:12.5px;flex-wrap:wrap}
+.gp-series-head b{color:var(--series-color) !important;font-weight:600;letter-spacing:.01em}
+.gp-series-head b::before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;
+ background:var(--series-color);box-shadow:0 0 8px color-mix(in srgb,var(--series-color),transparent 35%)}
+.gp-series-head span{color:#e5d9ef}
+.gp-chart{width:100%;height:auto;display:block}
+.gp-chart .gp-gl{stroke:#a397b4;stroke-opacity:.26;stroke-width:1}
+.gp-ax{font-size:12px;fill:#dfd3ea}
+.gp-curve{fill:none;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.gp-point{cursor:help}
+.gp-point:hover{r:5.3;stroke:#fff7ff;stroke-width:1.5}
+.gp-chart-data{font-size:12px;border-top:1px solid #ffffff22;padding-top:7px}
+.gp-chart-data summary{cursor:pointer;color:#fff4ff}
+.gp-chart-scroll{max-height:230px;overflow:auto}
+.gp-chart-data table,.gp-task-table table{width:100%}
+.gp-chart-data th,.gp-chart-data td{padding:5px 8px;color:#f3e8fb;text-align:left;border-bottom:1px solid #ffffff1f}
+.gp-task-table{overflow:auto}
+.gp-task-table td{white-space:normal;overflow-wrap:anywhere}
+.gp-task-link{border:0;padding:0;background:transparent;font:inherit;color:var(--pearl-ink);text-align:left;cursor:pointer;text-decoration:underline}
+.gp-task-card .widget-hbox{gap:10px;align-items:center;margin:6px 0}
+@media (prefers-reduced-motion:no-preference){
+ .gp-grid .gp-card:not(.gp-max){transition:transform .18s ease,box-shadow .18s ease}
+ .gp-grid .gp-card:not(.gp-max):hover{transform:translateY(-3px);box-shadow:0 15px 28px -15px #15101d65}
+ .gp-chart-card.ppm-m-in .gp-curve{stroke-dasharray:1;animation:gp-chart-draw .58s ease-out var(--m-delay,0ms) both}
+}
+@keyframes gp-chart-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 .gp-items{gap:8px;margin:12px 0;overflow-x:hidden !important;overflow-y:auto !important;max-height:440px;padding-right:4px;scrollbar-width:thin;overscroll-behavior:contain}
 .gp-items>.widget-html,.gp-items>.widget-hbox{flex:none !important;margin:0 !important}
 .gp-item{display:flex;align-items:center;gap:12px;padding:11px 14px;border:1px solid var(--pearl-line);border-radius:12px;background:var(--pearl-inset)}
@@ -1944,12 +2015,24 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .gp-own-row>.widget-html{flex:1}
 .gp-del.jupyter-button,.gp-del{background:transparent !important;border:1px solid var(--pearl-line) !important;border-radius:999px !important;color:#B91C1C !important;height:30px !important}
 .gp-add-row{gap:8px;align-items:center;overflow:visible !important}
-.gp-tr{display:grid !important;grid-template-columns:minmax(200px,2.2fr) 100px minmax(150px,1.6fr) minmax(120px,1.3fr);gap:10px;align-items:center;
- padding:10px 2px;border-bottom:1px solid var(--pearl-line);overflow:visible !important}
+.gp-tr{display:grid !important;grid-template-columns:minmax(220px,2.35fr) 104px minmax(175px,1.85fr) minmax(140px,1.35fr);gap:12px;align-items:center;
+ padding:12px 14px 12px 10px;border-bottom:1px solid var(--pearl-line);overflow:visible !important;transition:background .14s ease}
+.gp-rows .gp-tr:hover{background:rgba(15,23,42,.025)}
+.ppm-shell.theme-dark .gp-rows .gp-tr:hover{background:rgba(255,255,255,.03)}
 .gp-tr>*{min-width:0;overflow:visible !important}
-.gp-th{font-size:12px;font-weight:600;color:var(--pearl-muted);letter-spacing:.04em;margin-top:12px;border-bottom:2px solid var(--pearl-line)}
-.gp-rows{overflow-x:hidden !important;overflow-y:auto !important;max-height:520px;scrollbar-width:thin;overscroll-behavior:contain}
+.gp-th{font-size:12px;font-weight:600;color:var(--pearl-muted);letter-spacing:.04em;margin-top:12px;padding:9px 14px 9px 10px;
+ border-bottom:2px solid var(--pearl-line);background:var(--pearl-inset);border-radius:10px 10px 0 0}
+.gp-rows{overflow-x:hidden !important;overflow-y:auto !important;max-height:580px;padding-right:4px;scrollbar-width:thin;overscroll-behavior:contain}
 .gp-rows>*{flex:none !important}
+.gp-all-btn.jupyter-button,.gp-all-btn{align-self:flex-start !important;width:auto !important;margin:6px 0 2px !important;
+ height:30px !important;padding:0 14px !important;border-radius:999px !important;font-size:12.5px !important}
+.gp-ic-btn{width:34px;height:34px;padding:0;border-radius:10px;border:1px solid var(--pearl-line);background:var(--pearl-card);
+ color:var(--pearl-ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+ transition:background .16s,border-color .16s,color .16s,transform .16s}
+.gp-ic-btn:hover{border-color:var(--pearl-ink);background:var(--pearl-inset);transform:translateY(-1px)}
+.gp-ic-btn:active{transform:translateY(0)}
+.gp-ic-btn svg{transition:transform .28s ease}
+.gp-ic-btn:hover svg{transform:rotate(-55deg)}
 /* ปุ่ม [ ] ขยายการ์ดเต็มจอ (กราฟ · Action Plan · ตารางสินค้า) */
 .gp-card{position:relative}
 .gp-card>.widget-html,.gp-card>.widget-html>.widget-html-content{position:static !important;overflow:visible !important}
@@ -1960,21 +2043,27 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .gp-max-b:focus-visible{outline:2px solid var(--pearl-ink);outline-offset:2px}
 .gp-ic-close,.gp-max .gp-ic-open{display:none}
 .gp-max .gp-ic-close{display:block}
-.gp-card.gp-max{position:fixed !important;inset:28px !important;z-index:10000 !important;margin:0 !important;width:auto !important;height:auto !important;
- max-width:none !important;overflow:auto !important;padding:26px 30px !important;transform:none !important;
+.gp-card.gp-max{position:fixed !important;inset:24px !important;z-index:10000 !important;margin:0 !important;width:auto !important;
+ height:calc(100vh - 48px) !important;max-width:none !important;overflow:auto !important;padding:24px 28px !important;transform:none !important;
  box-shadow:0 0 0 100vmax rgba(15,15,15,.55),0 24px 60px rgba(0,0,0,.35) !important}
 .gp-chart-card.gp-max{display:flex !important;flex-direction:column}
-.gp-max .gp-chart{flex:1 1 0 !important;min-height:0 !important;height:auto !important;max-height:none !important;width:100% !important;margin-top:12px}
-.gp-max .gp-legend{flex:none;justify-content:center;font-size:13px}
+.gp-chart-card.gp-max .gp-series{width:min(100%,960px);margin-inline:auto}
+.gp-chart-card.gp-max .gp-chart{max-height:180px}
+.gp-chart-card.gp-max .gp-chart-scroll{max-height:320px}
 .gp-max .gp-items{max-height:none !important;overflow:visible !important}
 .gp-tbl-card.gp-max{display:flex !important;flex-direction:column;overflow:hidden !important}
 .gp-tbl-card.gp-max>*{flex:none}
-.gp-max .gp-rows{flex:1 1 0 !important;min-height:0 !important;max-height:none !important}
-.gp-prod{display:flex;align-items:center;gap:10px;cursor:pointer}
+.gp-tbl-card.gp-max .gp-rows{flex:1 1 0 !important;min-height:0 !important;max-height:none !important;height:auto !important}
+.gp-tbl-card.gp-max .gp-tr{grid-template-columns:minmax(280px,2.5fr) 116px minmax(240px,2fr) minmax(210px,1.6fr);gap:14px;padding:13px 16px 13px 12px}
+.gp-prod{display:flex;align-items:center;gap:12px;cursor:pointer;line-height:1.4}
 .gp-prod:hover b{text-decoration:underline}
-.gp-st{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:600;background:#E4E3DF;color:#3F3F3F}
+.gp-st{display:inline-block;padding:4px 11px;border-radius:999px;font-size:11.5px;font-weight:600;background:#E4E3DF;color:#3F3F3F;white-space:nowrap}
 .gp-st-active{background:#DCFCE7;color:#166534}.gp-st-discontinued{background:#F3F4F6;color:#4B5563}.gp-st-clearance{background:#FEF3C7;color:#92400E}
-.gp-tr .widget-combobox input,.gp-tr .widget-text input{width:100%}
+.gp-tr .widget-combobox,.gp-tr .widget-text{margin:0 !important;width:100% !important}
+.gp-tr .widget-combobox input,.gp-tr .widget-text input{width:100% !important;height:38px !important;padding:0 12px !important;
+ border-radius:10px !important;font-size:13px !important;box-sizing:border-box !important;transition:background .15s ease,border-color .15s ease}
+.ppm-shell .gp-tr .gp-filled input{background:#ECEAE4 !important;border-color:#C6C0B5 !important;color:#181818 !important;font-weight:500}
+.ppm-shell.theme-dark .gp-tr .gp-filled input{background:#2C2B30 !important;border-color:#575361 !important;color:#F4F2F7 !important}
 .gp-foot{gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap;overflow:visible !important}
 .gp-foot>.widget-html:nth-child(2){flex:1}
 .gp-ok{color:#15803D;font-size:13px}.gp-err{color:#B91C1C;font-size:13px}
@@ -2009,7 +2098,7 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .ppm-rail .ppm-subnav.jupyter-button,.ppm-rail .ppm-subnav{display:flex !important;align-items:center;gap:8px;color:var(--sn) !important;font-weight:500 !important}
 .ppm-rail .ppm-subnav::before{content:"";flex:0 0 8px;width:8px;height:8px;border-radius:50%;background:var(--sn)}
 .ppm-rail .ppm-subnav:hover{color:var(--sn) !important;background:var(--snb) !important}
-.ppm-rail .ppm-subnav.on,.ppm-shell.theme-dark .ppm-rail .ppm-subnav.on{background:var(--snb) !important;color:var(--sn) !important;font-weight:700 !important;box-shadow:inset 3px 0 0 var(--sn) !important}
+.ppm-rail .ppm-subnav.on,.ppm-shell.theme-dark .ppm-rail .ppm-subnav.on{background:var(--snb) !important;color:var(--sn) !important;font-weight:700 !important;box-shadow:none !important}
 /* ไอคอนย่อ / ขยายแถบซ้าย */
 .ppm-shell .ppm-rail{transition:width .2s ease}
 .ppm-rail-tog-box{align-self:flex-end;margin:0 0 2px !important;width:auto !important;overflow:visible !important}
@@ -2144,16 +2233,16 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 
 # ===== motion การเคลื่อนไหวทั้งระบบ: ให้กล่อง/การ์ดทุกหน้าค่อยๆ ลอยเปิดขึ้นทีละใบเหมือนหน้ากราฟ =====
 _MOTION_JS = (
-    "if(!window.__blingMotion){window.__blingMotion=1;"
+    "if(window.__blingMotion!==2){window.__blingMotion=2;"
     "var RM=window.matchMedia&&window.matchMedia('(prefers-reduced-motion:reduce)');"
-    "var CARD_SEL='.ocs .oc,.ov2 > .ppm-card,.ov-cat-bottom,.ppm-card:not(.ov-glass),.ppm-kpi,.ppm-promo-imp,.pc-grid > .pc,.pz-v,.dact,.dleft,.qgrid > .ppm-card';"
+    "var CARD_SEL='.ocs .oc,.ov2 > .ppm-card,.ov-cat-bottom,.ppm-card:not(.ov-glass),.ppm-kpi,.ppm-promo-imp,.pc-grid > .pc,.pz-v,.dact,.dleft,.qgrid > .ppm-card,.gp-grid .gp-card';"
     "var BAR_SEL='.cb > i > i,.pz .bar .fill';"
     "function isVis(el){if(!el||!el.isConnected)return false;"
     "var cs=getComputedStyle(el);if(cs.display==='none'||cs.visibility==='hidden')return false;"
     "return !!(el.offsetWidth||el.offsetHeight||el.getClientRects().length);}"
     "function playBoxes(root,onlyNew){if(!root||(RM&&RM.matches))return;"
     "var list=[];root.querySelectorAll(CARD_SEL).forEach(function(el){"
-    "if(el.closest('.ov-glass'))return;"
+    "if(el.closest('.ov-glass')||el.classList.contains('gp-max'))return;"
     "if(el.matches('details.ppm-sql')&&!el.open)return;"
     "if(!isVis(el))return;"
     "if(onlyNew&&el.dataset.ppmMot==='1')return;"
@@ -2188,10 +2277,13 @@ _MOTION_JS = (
     "function sched(root,force){if(force)qForce=true;clearTimeout(qTimer);"
     "qTimer=setTimeout(function(){var f=qForce;qForce=false;playBoxes(root,!f);},36);}"
     "if(main){"
+    "var lastGrp=main.querySelector('[data-gp-motion]');"
     "var lastPg=Array.from(main.classList).find(function(c){return c.indexOf('pg-')===0;})||'';"
     "new MutationObserver(function(muts){"
     "var pgNow=Array.from(main.classList).find(function(c){return c.indexOf('pg-')===0;})||'';"
-    "if(pgNow&&pgNow!==lastPg){lastPg=pgNow;sched(main,true);return;}"
+    "var grp=main.querySelector('[data-gp-motion]');"
+    "if((pgNow&&pgNow!==lastPg)||(grp&&grp!==lastGrp)){lastPg=pgNow;lastGrp=grp;sched(main,true);return;}"
+    "lastGrp=grp;"
     "var added=false;muts.forEach(function(m){if(m.type==='childList'&&m.addedNodes&&m.addedNodes.length)added=true;});"
     "if(added)sched(main,false);"
     "}).observe(main,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});"
@@ -2470,6 +2562,7 @@ NAV = [  # key, ชื่อเมนู, หัวเรื่อง, คำอ
     ("grp", "กลุ่มสินค้า", "กลุ่มสินค้า", "Insight ของกลุ่ม และแผนงานที่ต้องทำต่อ · บันทึกความเห็นและสถานะได้", 3),
     ("data", "ข้อมูล", "ข้อมูลของเรา", "ตารางทั้งหมด · คีย์หลัก (PK) · ความสัมพันธ์ (FK) · ER Diagram", 1),
     ("prod", "สินค้า", "สินค้า", "ดูรายชื่อตามคำแนะนำ หรือค้นการ์ดสินค้ารายตัว", 3),
+    ("task", "Task", "Task · งานที่บันทึก", "ดูงานและหมายเหตุที่บันทึกไว้จากหน้ากลุ่มสินค้า", 3),
     ("promo", "ราคาโปร", "ราคาโปรโมชั่น",
      "เพิ่ม · ดู · แก้ · ลบ ราคาโปรของสินค้า (CRUD) · ระบบเตือนเมื่อราคาไม่สมเหตุผล", 2),
     ("fb", "ความคิดเห็น", "ความคิดเห็น",
@@ -2573,8 +2666,17 @@ def app(db=None):
         sql_js = _e(sql_js)
         dis_attr = "" if hist else " disabled"
         undo_act = _bus_attr("undo") if hist else ""
+        refresh_ic = ('<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" '
+                      'stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">'
+                      '<path d="M13.3 8a5.3 5.3 0 1 1-1.45-3.65"/><path d="M13.3 2.7v2.8h-2.8"/></svg>')
+        plan_reset_btn = (
+            f'<button class="ppm-fs ppm-plan-reset" title="ล้างค่าทั้งหมดในกล่อง Action Plan ของกลุ่มนี้" '
+            f'aria-label="ล้างค่า Action Plan" {_bus_attr("gp-clear-plan")}>{refresh_ic}</button>'
+            if key == "grp" else ""
+        )
         return (f'<div class="ppm-head"><div><h1>{_e(title)}</h1>{_more(info, "เกี่ยวกับหน้านี้")}</div>'
                 f'<div class="right">'
+                f'{plan_reset_btn}'
                 f'<button class="ppm-fs ppm-undo" title="ย้อนกลับ (Undo)" aria-label="ย้อนกลับ"{dis_attr} {undo_act}>{undo_ic}</button>'
                 f'<button class="ppm-fs ppm-code-btn" title="เบื้องหลังโค้ด: เปิดช่องโค้ดทางขวา แล้วชี้ส่วนไหนก็เห็นโค้ดส่วนนั้น" '
                 f'aria-label="เบื้องหลังโค้ด" onclick="{_e(_CP.TOGGLE_JS)}">{_CP.ICON}</button>'
@@ -3577,6 +3679,11 @@ def app(db=None):
     # ขวา = Action Plan (ระบบสรุปจาก product_action + ทีมเพิ่มเอง) และตารางสินค้า ACTION / NOTE รายตัว
     from modules import group_page as GP
     gp_insight, gp_chart = W.HTML(), W.HTML()
+    gp_period = W.Dropdown(options=[(f"{n} เดือน", n) for n in (12, 24, 36)], value=12,
+                           description="ช่วงเวลา", layout=W.Layout(width="195px"))
+    gp_chart_card = W.VBox([W.HTML('<h3 class="gp-h">แนวโน้มรายเดือน</h3>' + GP_MAX_BTN), gp_period, gp_chart])
+    gp_chart_card.add_class("gp-card")
+    gp_chart_card.add_class("gp-chart-card")
     gp_plan = W.VBox()
     gp_plan.add_class("gp-items")
     gp_new = W.Text(placeholder="เพิ่มงานเอง เช่น คุยซัพพลายเออร์ขอลดต้นทุน", layout=W.Layout(width="auto", flex="1 1 auto"))
@@ -3593,10 +3700,16 @@ def app(db=None):
     gp_rows.add_class("gp-rows")
     gp_prev, gp_next = pill("‹ ก่อนหน้า"), pill("ถัดไป ›")
     gp_save = pill("บันทึก ACTION / NOTE", "dark")
-    gp_foot = W.HBox([gp_save, gp_msg, gp_prev, gp_pg, gp_next])
+    _gp_ref_svg = ('<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" '
+                   'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'
+                   '<path d="M13.3 8a5.3 5.3 0 1 1-1.45-3.65"/><path d="M13.3 2.7v2.8h-2.8"/></svg>')
+    gp_reload = W.HTML(value="")
+    gp_reload.layout = W.Layout(width="auto", flex="none")
+    gp_foot = W.HBox([gp_save, gp_msg, gp_reload, gp_prev, gp_pg, gp_next])
     gp_foot.add_class("gp-foot")
     gp_proof = W.HTML()
     gp_all = pill("× ดูทุกรุ่นในกลุ่ม")
+    gp_all.add_class("gp-all-btn")
     gp_all.layout.display = "none"
     gp_all.on_click(lambda _b: gp_filter(None))
     gp_export_html = W.HTML()
@@ -3605,9 +3718,9 @@ def app(db=None):
     gp_tbl.add_class("gp-card")
     gp_tbl.add_class("gp-tbl-card")
     # ปุ่ม </> : ชี้ส่วนไหนเห็นโค้ดส่วนนั้น
-    for w_, k_ in ((gp_insight, "gp-insight"), (gp_chart, "gp-chart"), (gp_plan_card, "gp-plan"), (gp_tbl, "gp-table")):
+    for w_, k_ in ((gp_insight, "gp-insight"), (gp_chart_card, "gp-chart"), (gp_plan_card, "gp-plan"), (gp_tbl, "gp-table")):
         w_.add_class("code-k-" + k_)
-    gp_left, gp_right = W.VBox([gp_insight, gp_chart]), W.VBox([gp_plan_card, gp_tbl])
+    gp_left, gp_right = W.VBox([gp_insight, gp_chart_card]), W.VBox([gp_plan_card, gp_tbl])
     gp_left.add_class("gp-col")
     gp_right.add_class("gp-col")
     gp_grid = W.Box([gp_left, gp_right])
@@ -3816,17 +3929,30 @@ def app(db=None):
         gp_all.layout.display = "" if only else "none"
         gp_export()
         fields, orig, out = {}, {}, []
+        def _sync_filled(w):
+            if (w.value or "").strip():
+                w.add_class("gp-filled")
+            else:
+                w.remove_class("gp-filled")
+
+        gp_reload.value = (
+            f'<button type="button" class="gp-ic-btn" title="ล้างค่า ACTION และ NOTE ทั้งหมดในตารางนี้" '
+            f'aria-label="ล้างค่า ACTION และ NOTE ทั้งหมด" {_bus_attr("gp-clear-tbl")}>{_gp_ref_svg}</button>'
+        )
         for r in rows:
             pid = str(r["product_id"])
-            info = W.HTML(f'<div class="gp-prod" {_bus_attr("p:" + pid)}>{_thumb(pid, r["product_name"], 40)}'
-                          f'<div><b>{_e(str(r["product_name"])[:48])}</b>'
+            info = W.HTML(f'<div class="gp-prod" {_bus_attr("p:" + pid)}>{_thumb(pid, r["product_name"], 44)}'
+                          f'<div><b>{_e(str(r["product_name"])[:54])}</b>'
                           f'<div class="muted small">{_e(pid)} · {_e(r["metric"])}</div></div></div>')
             st = str(r["status"] or "")
             stt = W.HTML(f'<span class="gp-st gp-st-{_e(st.lower())}">{_e(st)}</span>')
             act = W.Combobox(value=r["action"], options=tuple(plan_state["options"]), ensure_option=False,
-                             placeholder=("แนะนำ: " + r["suggest"]) if r["suggest"] else "เลือกหรือพิมพ์ Action",
-                             layout=W.Layout(width="100%"))
+                             placeholder="", layout=W.Layout(width="100%"))
             note = W.Text(value=r["note"], placeholder="NOTE", layout=W.Layout(width="100%"))
+            _sync_filled(act)
+            _sync_filled(note)
+            act.observe(lambda _ch, w=act: _sync_filled(w), names="value")
+            note.observe(lambda _ch, w=note: _sync_filled(w), names="value")
             row = W.Box([info, stt, act, note])
             row.add_class("gp-tr")
             out.append(row)
@@ -3859,6 +3985,7 @@ def app(db=None):
         stmts = _DB.stop_trace()
         for pid, a, n in edits:
             plan_state["orig"][pid] = (a.strip(), n.strip())
+        done.discard("task")
         gp_msg.value = f'<span role="status" class="gp-ok">บันทึกแล้ว {len(edits):,} รายการ</span>'
         try:
             gp_export()
@@ -3874,6 +4001,78 @@ def app(db=None):
         except Exception:
             gp_proof.value = ""
         return True
+
+    def gp_clear_table(_=None):
+        """ปุ่มไอคอนรีเฟรชใต้ตาราง: ล้างค่า ACTION และ NOTE ทั้งหมด (เฉพาะที่กรองอยู่ หรือทั้งกลุ่ม)"""
+        if not plan_state.get("dec"):
+            return
+        d = plan_state["dec"]
+        only = plan_state.get("only")
+        pids = only[1] if only else None
+        _DB.start_trace()
+        try:
+            n = GP.clear_group_actions(_DB, d, pids=pids)
+        except Exception:
+            _DB.stop_trace()
+            _DB.conn.rollback()
+            gp_msg.value = _gp_alert("ล้างค่าไม่สำเร็จ ลองอีกครั้ง")
+            return
+        stmts = _DB.stop_trace()
+        done.discard("task")
+        gp_render_plan()
+        gp_render_table()
+        gp_msg.value = f'<span role="status" class="gp-ok">✓ ล้างค่า ACTION และ NOTE ทั้งหมดแล้ว ({n:,} รายการ)</span>'
+        g = GP.GROUP_KEY[d]
+        try:
+            gp_proof.value = _sql_proof(
+                stmts,
+                "SELECT group_key, product_id, action_text, note FROM group_product_action WHERE group_key = ? LIMIT 10",
+                [g], "ล้างค่า ACTION/NOTE", f"กลุ่ม {g} · ล้าง {n} รายการ")
+        except Exception:
+            gp_proof.value = ""
+
+    def gp_clear_plan(_=None):
+        """ปุ่มไอคอนรีเฟรชหัวหน้าต่าง: ล้างค่าทั้งหมดในกล่อง Action Plan ของกลุ่มนี้"""
+        if not plan_state.get("dec"):
+            return
+        d = plan_state["dec"]
+        _DB.start_trace()
+        try:
+            n_prod, n_custom = GP.clear_group_plan(_DB, d)
+        except Exception:
+            _DB.stop_trace()
+            _DB.conn.rollback()
+            gp_plan_msg.value = _gp_alert("ล้างค่า Action Plan ไม่สำเร็จ ลองอีกครั้ง")
+            return
+        stmts = _DB.stop_trace()
+        done.discard("task")
+        plan_state["only"] = None
+        gp_render_plan()
+        gp_render_table()
+        gp_plan_msg.value = (f'<span role="status" class="gp-ok">✓ ล้างค่าทั้งหมดใน Action Plan แล้ว '
+                             f'(ล้างงาน {n_prod:,} รุ่น' + (f' · งานเพิ่มเอง {n_custom:,} ข้อ' if n_custom else '') + ')</span>')
+        g = GP.GROUP_KEY[d]
+        try:
+            gp_plan_proof.value = _sql_proof(
+                stmts,
+                "SELECT group_key, product_id, action_text FROM group_product_action WHERE group_key = ? LIMIT 10",
+                [g], "ล้างค่า Action Plan ทั้งกลุ่ม", f"กลุ่ม {g} · {n_prod} รุ่น · {n_custom} งานเพิ่มเอง")
+        except Exception:
+            gp_plan_proof.value = ""
+
+    def gp_draw_chart():
+        pts, cost = GP.trend(_DB, _m_now(), plan_state["dec"], SCOPE_SQL, gp_period.value)
+        gp_chart.value = GP.chart_svg(pts, cost)
+
+    def gp_change_period(_):
+        if plan_state["dec"] is None:
+            return
+        try:
+            gp_draw_chart()
+        except Exception:
+            _DB.conn.rollback()
+            gp_chart.value = _gp_alert("โหลดกราฟในช่วงที่เลือกไม่ได้ ลองใหม่อีกครั้ง")
+    gp_period.observe(gp_change_period, names="value")
 
     def gp_turn(step):
         if gp_save_rows():
@@ -3944,14 +4143,12 @@ def app(db=None):
         try:
             GP.ensure_tables(_DB)
             n, facts, rec = GP.insight(_DB, _m_now(), decision, SCOPE_SQL)
-            pts, cost = GP.trend(_DB, _m_now(), decision, SCOPE_SQL)
-            gp_insight.value = (f'<div class="gp-card gp-ins" style="--plan-color:{DEC_COLOR[decision]}">'
+            gp_insight.value = (f'<div class="gp-card gp-ins" data-gp-motion style="--plan-color:{DEC_COLOR[decision]}">'
                                 '<h3 class="gp-h">ควรทำอะไรก่อน</h3>'
                                 f'<div class="gp-rec"><p>{_e(rec)}</p></div>'
                                 '<h3 class="gp-h">ตัวเลขที่ใช้ตัดสินใจ</h3>'
                                 f'<ul class="gp-facts">{"".join(f"<li>{x}</li>" for x in facts)}</ul></div>')
-            gp_chart.value = (f'<div class="gp-card gp-chart-card"><h3 class="gp-h">ยอดขาย · กำไร · สต็อก 12 เดือน</h3>{GP_MAX_BTN}'
-                              f'{GP.chart_svg(pts, cost)}</div>')
+            gp_draw_chart()
             gp_render_plan()
             gp_render_table()
         except Exception as ex:
@@ -4023,6 +4220,10 @@ def app(db=None):
             open_card(msg[2:])
         elif msg.startswith("plan:") and msg[5:] in OVERVIEW_PLANS:
             open_plan(msg[5:])
+        elif msg == "gp-clear-tbl":
+            gp_clear_table()
+        elif msg == "gp-clear-plan":
+            gp_clear_plan()
         elif msg == "portfolio-ended" or msg.startswith("dec:"):
             push_hist(snap_state())
             undo_ctx["busy"] = True
@@ -4310,6 +4511,63 @@ def app(db=None):
     fp_tools.add_class("ppm-tools")
     pages["fb"], render["fb"] = W.VBox([fp_tools, o_fbp]), lambda: _safe(o_fbp, refresh_fb_page)
 
+    # งานที่ทีมบันทึกจริง: ใช้ตารางเดียวกับหน้ากลุ่ม
+    task_page = {"no": 0}
+    task_group_names = {key: _dl(decision) for decision, key in GP.GROUP_KEY.items()}
+    task_group = W.Dropdown(options=[("ทุกกลุ่ม", ""), *[(v, k) for k, v in task_group_names.items()]],
+                            value="", layout=W.Layout(width="180px"))
+    task_reload = pill("รีเฟรช")
+    task_prev, task_next = pill("‹ ก่อนหน้า"), pill("ถัดไป ›")
+    task_count, task_result = W.HTML(), W.HTML()
+    task_card = W.VBox([W.HBox([task_group, task_reload]), task_result,
+                        W.HBox([task_prev, task_count, task_next])])
+    task_card.add_class("gp-card")
+    task_card.add_class("gp-task-card")
+    task_card.add_class("code-k-task-list")
+
+    def task_render(*_):
+        try:
+            rows, total = GP.task_rows(_DB, task_group.value, task_page["no"])
+            pages_total = max(1, math.ceil(total / GP.TASK_PAGE))
+            if task_page["no"] >= pages_total:
+                task_page["no"] = pages_total - 1
+                rows, _ = GP.task_rows(_DB, task_group.value, task_page["no"])
+        except Exception:
+            _DB.conn.rollback()
+            task_result.value = _gp_alert("โหลดงานที่บันทึกไม่ได้ ลองกดรีเฟรช")
+            task_count.value = ""
+            task_prev.disabled = task_next.disabled = True
+            return
+
+        def product_button(row):
+            trigger = _bus_attr("p:" + str(row["product_id"]))
+            return (f'<button class="gp-task-link" type="button" {trigger}>{_e(row["product_name"])}</button>'
+                    f'<div class="muted small">{_e(row["product_id"])}</div>')
+
+        records = [dict(r, product=product_button(r)) for r in rows]
+        table = _table(records, [("product", "สินค้า", lambda v: v), ("group_key", "กลุ่ม", lambda k: _e(task_group_names.get(k, k))),
+                                  ("status", "สถานะสินค้า"), ("action_text", "ACTION"), ("note", "NOTE"),
+                                  ("updated_at", "บันทึกล่าสุด")])
+        task_result.value = ('<div class="gp-task-table">' + table + '</div>' if rows else
+                             '<p class="muted">ยังไม่มีงานหรือหมายเหตุในกลุ่มที่เลือก</p>')
+        task_count.value = f'<span class="muted small">{total:,} รายการ · หน้า {task_page["no"]+1:,} / {pages_total:,}</span>'
+        task_prev.disabled = task_page["no"] == 0
+        task_next.disabled = task_page["no"] >= pages_total - 1
+
+    def task_turn(step):
+        task_page["no"] = max(0, task_page["no"] + step)
+        task_render()
+
+    def task_reset(_=None):
+        task_page["no"] = 0
+        task_render()
+
+    task_group.observe(task_reset, names="value")
+    task_reload.on_click(task_render)
+    task_prev.on_click(lambda _: task_turn(-1))
+    task_next.on_click(lambda _: task_turn(1))
+    pages["task"], render["task"] = task_card, task_render
+
     # แถบเมนูซ้าย
     holder = W.VBox([])
     navs = {}
@@ -4327,12 +4585,12 @@ def app(db=None):
         holder.children = [pages[key]]
         if key == "prod":
             undo_ctx["last_prod"] = snap_prod()
-        if key not in done:
+        if key == "task" or key not in done:
             done.add(key)
             render[key]()
 
     for key, label, *_ in NAV:
-        if key not in {"over", "data", "prod"}:
+        if key not in {"over", "data", "prod", "task"}:
             continue
         b = W.Button(description=label, tooltip=label)
         b.add_class("ppm-nav")
@@ -4425,6 +4683,7 @@ def app(db=None):
         ("gp-chart", "กลุ่มสินค้า: กราฟยอดขาย", [GP.trend, GP.chart_svg], ["sql/10_calc_month.sql"]),
         ("gp-plan", "กลุ่มสินค้า: Action Plan + ปุ่มสั่งงาน",
          [GP.plan_map, GP.plan_items, GP.plan_teams, GP.apply_action, GP.apply_all_actions, GP.export_csv], [ACT]),
+        ("task-list", "Task: งานและหมายเหตุที่บันทึก", [GP.task_rows, GP.save_products], ["sql/02_overview_plan.sql"]),
         ("gp-table", "กลุ่มสินค้า: ตารางสินค้า + ACTION / NOTE",
          [GP.products, GP.save_products, GP.ensure_tables], ["sql/02_overview_plan.sql"]),
         ("data-tables", "ข้อมูล: ตารางทั้งหมด + ER Diagram", [data_tables, er_diagram], ["sql/01_schema.sql"]),
