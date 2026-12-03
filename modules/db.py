@@ -16,7 +16,7 @@ from modules.settings import CFG, ROOT
 TABLES_CHILD_FIRST = [
     "calc_price_now", "calc_class", "calc_dcf", "calc_margin",
     "calc_fit", "calc_score", "calc_peer", "calc_base", "calc_life", "calc_month", "calc_param",
-    "group_product_action", "overview_action_plan", "team_feedback", "promo_price", "product_cost",
+    "purchase_budget", "group_product_action", "overview_action_plan", "team_feedback", "promo_price", "product_cost",
     "product_action", "product_health",
     "repeat_order", "display_branch", "stock_now", "stock_month",
     "sales_branch_month", "sales_month", "product",

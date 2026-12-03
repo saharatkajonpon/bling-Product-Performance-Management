@@ -110,7 +110,7 @@ def run_checks(db):
 LOOKUP_OR_OPTIONAL_TABLES = {
     "category", "blf_class", "branch", "calendar",
     "product_cost", "promo_price", "team_feedback",
-    "overview_action_plan", "group_product_action",
+    "overview_action_plan", "group_product_action", "purchase_budget",
 }
 
 

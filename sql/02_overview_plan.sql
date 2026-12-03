@@ -18,3 +18,14 @@ CREATE TABLE IF NOT EXISTS group_product_action (
     PRIMARY KEY (group_key, product_id),
     CONSTRAINT fk_gpa_product FOREIGN KEY (product_id) REFERENCES product(product_id)
 );
+
+-- งบจัดซื้อรายเดือน / รายปี สำหรับจัดลำดับคิวสั่งซื้อรายโรงงาน (CRUD)
+CREATE TABLE IF NOT EXISTS purchase_budget (
+    plan_key     VARCHAR(40)  NOT NULL,
+    period_type  VARCHAR(16)  NOT NULL,
+    period_label VARCHAR(80)  NOT NULL,
+    budget_baht  DOUBLE       NOT NULL,
+    note         VARCHAR(300) NOT NULL DEFAULT '',
+    updated_at   VARCHAR(30),
+    PRIMARY KEY (plan_key)
+);
