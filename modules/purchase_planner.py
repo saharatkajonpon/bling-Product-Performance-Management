@@ -173,11 +173,19 @@ def compute_plan(db, m, scope, budget_baht, period_type="monthly", factory="", p
         fmap, using_real = load_factory_map(db)
 
     val_expr, cost_join, has_cost = GP.valuation(db)
+    eta_join = (
+        "LEFT JOIN (SELECT product_id, MIN(NULLIF(TRIM(first_eta), '')) AS next_eta "
+        "           FROM repeat_order WHERE received_date IS NULL OR TRIM(received_date) = '' "
+        "           GROUP BY product_id) ro_eta ON ro_eta.product_id = h.product_id "
+        if db.table_exists("repeat_order") else ""
+    )
+    eta_sel = "ro_eta.next_eta AS next_eta, " if db.table_exists("repeat_order") else "NULL AS next_eta, "
     rows = db.query(
         "SELECT h.product_id, p.product_name, p.status, c.mch1_name, "
         "       h.decision, h.stars, h.normal_qty, h.normal_baht, "
         "       h.stock_qty, COALESCE(sn.repeat_qty, h.repeat_qty, 0) AS repeat_qty, "
         "       COALESCE(sn.reserved_qty, 0) AS db_reserved, "
+        + eta_sel +
         "       h.cover_month, h.should_have_month, h.age_month, h.score_launch, "
         "       h.margin_pct, COALESCE((" + val_expr + "), 0) AS unit_val, "
         "       COALESCE(pc2.coi, 0) AS coi, "
@@ -187,7 +195,7 @@ def compute_plan(db, m, scope, budget_baht, period_type="monthly", factory="", p
         "JOIN product p ON p.product_id = h.product_id "
         "LEFT JOIN category c ON c.mch_code = p.mch_code "
         "LEFT JOIN stock_now sn ON sn.product_id = h.product_id "
-        + cost_join +
+        + eta_join + cost_join +
         "LEFT JOIN product_cost pc2 ON pc2.product_id = h.product_id "
         "LEFT JOIN ("
         "  SELECT product_id, MAX(action_qty) AS action_qty, MAX(action_text) AS action_text FROM product_action "
@@ -233,15 +241,15 @@ def compute_plan(db, m, scope, budget_baht, period_type="monthly", factory="", p
 
         # กอง 3: ของค้าง (กันออกจากคิวสั่งเติมเสมอ)
         if dec == "เคลียร์" and stock > 0:
-            uval = float(r.get("unit_val") or 0)
-            r["stuck_val"] = stock * uval
-            r["clear_qty"] = int(r.get("rec_clear_qty") or stock)
+            coi = float(r.get("coi") or 0)
+            r["clear_qty"] = max(0, min(int(stock), int(r.get("rec_clear_qty") or 0)))
+            r["clear_capital"] = r["clear_qty"] * coi if coi > 0 else None
             if r.get("factory_status") == "Discon":
-                r["advice"] = "โรงงานเลิกสั่งแล้ว · เร่งระบายของเก่า"
-            elif "ลดราคา" in str(r.get("clear_method") or ""):
-                r["advice"] = "ห้ามสั่งซ้ำ · พิจารณาลดราคา"
+                r["advice"] = "โรงงานเลิกสั่งแล้ว — เร่งระบายของเก่า"
+            elif str(r.get("clear_method") or "").startswith(("ระบายด้วยการลดราคา", "ระบายด้วยการลองลดราคา")):
+                r["advice"] = "ห้ามสั่งเพิ่ม — ลองจัดโปรลดราคา"
             else:
-                r["advice"] = "ห้ามสั่งซ้ำ · จัดชุดหรือย้ายสาขา"
+                r["advice"] = "ห้ามสั่งเพิ่ม — ลองจัดชุดหรือย้ายสาขา"
             all_hold.append(r)
             continue
 
@@ -262,14 +270,14 @@ def compute_plan(db, m, scope, budget_baht, period_type="monthly", factory="", p
             rf["true_shortage"] = true_shortage
             if true_shortage <= 0:
                 if res > 0:
-                    rf["advice"] = f"ของกำลังเข้าพอส่งจอง {int(res):,} ชิ้น · ยืนยันวันเข้า ไม่ต้องสั่งซ้ำ"
+                    rf["advice"] = f"สั่งไว้แล้วพอส่งจอง {int(res):,} ชิ้น — เช็กวันของเข้า ไม่ต้องสั่งเพิ่ม"
                 else:
-                    rf["advice"] = "ของกำลังเข้าพอตามเป้าแล้ว · ห้ามสั่งซ้ำ"
+                    rf["advice"] = "สั่งไว้พอขายแล้ว — รอของเข้า ห้ามสั่งเพิ่ม"
             else:
                 if res > 0:
-                    rf["advice"] = f"มีจอง {int(res):,} ชิ้น · ของรอเข้ายังไม่พอ (ขาดอีก {true_shortage:,} ชิ้น)"
+                    rf["advice"] = f"ลูกค้าจอง {int(res):,} ชิ้น — ของที่สั่งยังไม่พอ (ขาดอีก {true_shortage:,} ชิ้น)"
                 else:
-                    rf["advice"] = f"เช็กวันของเข้า · ส่วนที่ยังขาด {true_shortage:,} ชิ้นถูกส่งเข้าคิวสั่งเติมแล้ว"
+                    rf["advice"] = f"เช็กวันของเข้า — ส่วนที่ยังขาด {true_shortage:,} ชิ้นอยู่ในคิวสั่งซื้อแล้ว"
             all_follow.append(rf)
 
         # กอง 2: รุ่นจำเป็นที่ต้องสั่งเติมจริง (เฉพาะเมื่อ true_shortage > 0 จริง ๆ เท่านั้น!)
@@ -279,13 +287,13 @@ def compute_plan(db, m, scope, budget_baht, period_type="monthly", factory="", p
             missing_price = (uval <= 0)
             est_cost = (true_shortage * uval) if not missing_price else 0.0
             if shortage_vs_reserve > 0 or (res > 0 and stock <= 0):
-                pri_tier, pri_label = 1, "ด่วนสุด (ลูกค้าจองเกินสต็อก)"
+                pri_tier, pri_label = 1, "ลูกค้าจองรออยู่ ของไม่พอส่ง"
             elif dec == "ดัน" and stock <= 0:
-                pri_tier, pri_label = 1, "ด่วนมาก (ขายดีแต่ของหมด)"
+                pri_tier, pri_label = 1, "ขายดีมาก แต่ของหมดคลัง"
             elif dec == "ดัน" or is_star:
-                pri_tier, pri_label = 2, "สำคัญ (ขายดี/ดาวรุ่งใกล้หมด)"
+                pri_tier, pri_label = 2, "ขายดี ของใกล้หมด"
             else:
-                pri_tier, pri_label = 3, "รอบเติม (กลุ่มจับตา)"
+                pri_tier, pri_label = 3, "ควรเติมเผื่อไว้"
             ro = dict(r)
             ro["order_qty"] = true_shortage
             ro["est_cost"] = est_cost
@@ -298,7 +306,7 @@ def compute_plan(db, m, scope, budget_baht, period_type="monthly", factory="", p
     # ขั้น 2: จัดลำดับและตัดยอด "งบรวมทั้งร้านครั้งเดียว" (Global Shared Budget Allocation)
     all_follow.sort(key=lambda x: (-int(x.get("reserve_qty") or 0), -float(x.get("normal_baht") or 0)))
     all_reorder.sort(key=lambda x: (x["pri_tier"], -float(x.get("normal_baht") or 0), x["product_id"]))
-    all_hold.sort(key=lambda x: (-float(x.get("stuck_val") or 0), x["product_id"]))
+    all_hold.sort(key=lambda x: (-float(x["clear_capital"] or 0), -x["clear_qty"], x["product_id"]))
 
     total_budget = max(0.0, float(budget_baht or 0))
     round_budget = (total_budget / 12.0) if period_type == "yearly" else total_budget
@@ -387,24 +395,51 @@ def compute_plan(db, m, scope, budget_baht, period_type="monthly", factory="", p
     )
 
 
-def send_budget_plan_to_task(db, plan, limit=15):
-    """ส่งรายการที่อยู่ในงบ (พร้อมชื่อโรงงานและผู้ดูแล) เข้าตาราง Task พร้อมกำหนดทบทวน 30 วัน"""
+def send_queue_to_task(db, plan, queue_tab="reorder", limit=15):
+    """ส่งรายการจากแท็บที่เลือก (follow / reorder / hold) เข้าหน้าใบงานทีม พร้อมชื่อโรงงานและคนดูแล"""
     GP.ensure_tables(db)
-    approved = [r for r in plan["reorder"] if r.get("in_budget")][:int(limit)]
-    if not approved:
-        return 0, ""
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     due_str = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
     rows = []
-    for r in approved:
-        gkey = GP.GROUP_KEY.get(r.get("decision"), "good")
-        rows.append((
-            gkey,
-            r["product_id"],
-            f"[{r['purchaser']} · {r['factory']}] สั่งเติม {int(r['order_qty']):,} ชิ้น (≈ {_mb(r['est_cost'])})",
-            f"คิวจัดสรรงบ #{r['global_rank']} ({r['pri_label']}) · ทบทวน {due_str}: เช็กของเข้าและยอดขาดสต็อก",
-            now_str,
-        ))
+
+    if queue_tab == "follow":
+        items = plan.get("follow_up", [])[:int(limit)]
+        for r in items:
+            gkey = GP.GROUP_KEY.get(r.get("decision"), "good")
+            res_txt = f" (ลูกค้าจอง {int(r['reserve_qty']):,} ชิ้น)" if r.get("reserve_qty", 0) > 0 else ""
+            rows.append((
+                gkey, r["product_id"],
+                f"[{r['purchaser']} · {r['factory']}] เช็กวันของเข้า {int(r['repeat_qty']):,} ชิ้น{res_txt}",
+                f"{r.get('advice', '')} · ยืนยันวันเข้าในรอบนี้ · วันที่ {due_str} ตรวจรับตรงนัดและส่งจองทัน",
+                now_str,
+            ))
+        log_lbl = "ส่งรายการเช็กของเข้า ไปใบงานทีม"
+    elif queue_tab == "hold":
+        items = plan.get("hold_clear", [])[:int(limit)]
+        for r in items:
+            rows.append((
+                "clear", r["product_id"],
+                f"[{r['purchaser']} · {r['factory']}] พักสั่งเพิ่ม · ทบทวนการระบาย {r['clear_qty']:,} ชิ้น",
+                f"ตั้งต้น {int(r['stock_qty']):,} ชิ้นในคลัง · {r.get('advice', '')} "
+                f"· วันที่ {due_str} เทียบจำนวนค้างและทุนส่วนเกินที่เหลือ",
+                now_str,
+            ))
+        log_lbl = "ส่งรายการของค้าง ไปใบงานทีม"
+    else:
+        items = [r for r in plan.get("reorder", []) if r.get("in_budget")][:int(limit)]
+        for r in items:
+            gkey = GP.GROUP_KEY.get(r.get("decision"), "good")
+            rows.append((
+                gkey, r["product_id"],
+                f"[{r['purchaser']} · {r['factory']}] สั่งซื้อเพิ่ม {int(r['order_qty']):,} ชิ้น (ใช้เงิน ≈ {_mb(r['est_cost'])})",
+                f"ลำดับ #{r['global_rank']} · {r['pri_label']} · เช็กของรอเข้าและราคาซื้อก่อนออกใบสั่ง "
+                f"· วันที่ {due_str} เทียบวันของขาดและอัตราส่งจองทัน",
+                now_str,
+            ))
+        log_lbl = "ส่งรายการสั่งซื้อ ไปใบงานทีม"
+
+    if not rows:
+        return 0, ""
     db.upsert(
         "group_product_action",
         ["group_key", "product_id", "action_text", "note", "updated_at"],
@@ -412,8 +447,13 @@ def send_budget_plan_to_task(db, plan, limit=15):
         ["group_key", "product_id"],
     )
     db.conn.commit()
-    _log("ส่งคิวจัดสรรงบเข้า Task", f"{len(rows)} รุ่น | งบที่ใช้ {_mb(sum(r['est_cost'] for r in approved))}")
+    _log(log_lbl, f"{len(rows)} รุ่น")
     return len(rows), due_str
+
+
+def send_budget_plan_to_task(db, plan, limit=15):
+    """ส่งรายการที่อยู่ในงบ (พร้อมชื่อโรงงานและผู้ดูแล) เข้าตาราง Task พร้อมกำหนดทบทวน 30 วัน"""
+    return send_queue_to_task(db, plan, queue_tab="reorder", limit=limit)
 
 
 PLANNER_CSS = """
@@ -440,6 +480,8 @@ PLANNER_CSS = """
 .bp-tag.ok{background:rgba(22,163,74,.14);color:#15803D}
 .bp-tag.warn{background:rgba(217,119,6,.15);color:#B45309}
 .bp-tag.bad{background:rgba(220,38,38,.14);color:#B91C1C}
+.bp-prod-with-photo{display:flex;align-items:center;gap:8px}
+.bp-prod-with-photo small{display:block}
 .bp-prod-btn{border:0;padding:0;background:transparent;font:inherit;font-weight:600;color:var(--pearl-ink);text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .bp-step-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 @media (max-width:860px){.bp-step-bar{grid-template-columns:1fr}}
@@ -447,6 +489,11 @@ PLANNER_CSS = """
 .bp-step-n{width:26px;height:26px;border-radius:999px;background:var(--pearl-inset);border:1px solid var(--pearl-line);display:grid;place-items:center;font-weight:700;font-size:12.5px;color:var(--pearl-ink);flex:none}
 .bp-step b{display:block;font-size:13.5px;color:var(--pearl-ink);margin-bottom:2px}
 .bp-step span{font-size:12px;color:var(--pearl-muted);line-height:1.4}
+.bp-details{background:var(--pearl-card);border:1px solid var(--pearl-line);border-radius:16px;padding:14px 18px}
+.bp-details summary{cursor:pointer;font-size:14.5px;font-weight:700;color:var(--pearl-ink);list-style:none;display:flex;justify-content:space-between;align-items:center}
+.bp-details summary::-webkit-details-marker{display:none}
+.bp-details summary .hint{font-size:12px;font-weight:500;color:var(--pearl-muted)}
+.bp-details[open] summary{margin-bottom:10px}
 .ppm-shell.theme-dark .bp-kpi.ok .v,.ppm-shell.theme-dark .bp-tag.ok{color:#4ADE80}
 .ppm-shell.theme-dark .bp-kpi.warn .v,.ppm-shell.theme-dark .bp-tag.warn{color:#FBBF24}
 .ppm-shell.theme-dark .bp-kpi.bad .v,.ppm-shell.theme-dark .bp-tag.bad{color:#F87171}
@@ -457,25 +504,25 @@ PLANNER_CSS = """
 """
 
 
-def render_plan_html(plan, queue_tab, bus_fn):
+def render_plan_html(plan, queue_tab, bus_fn, thumb=None):
     """สร้าง HTML ที่สะอาด โล่ง อ่านง่ายสำหรับหน้า สั่งซื้อ & งบ"""
     pct_used = min(100.0, (100.0 * plan["global_used_budget"] / plan["round_budget"])) if plan["round_budget"] > 0 else 0.0
-    cost_badge = "คำนวณจากต้นทุนจริงต่อชิ้น" if plan["has_cost"] else "คำนวณจากราคาอ้างอิง (ชุดเดโมปิดต้นทุน)"
-    fac_badge = "ข้อมูลโรงงานและผู้ดูแลจริง" if plan["using_real_factory"] else "โรงงานสมมติ F01–F08 (ใช้สาธิตหน้าจอ · ปิดชื่อจริง)"
+    cost_badge = "คิดจากต้นทุนจริงต่อชิ้น" if plan["has_cost"] else "คิดจากราคาขายอ้างอิง (ชุดเดโมปิดต้นทุน)"
+    fac_badge = "ใช้ชื่อโรงงานและคนดูแลจริง" if plan["using_real_factory"] else "โรงงานตัวอย่าง F01–F08 (ปิดชื่อจริงเพื่อพรีเซนต์)"
     period_sub = (
-        f"งบทั้งปี {_mb(plan['total_budget'])} · เฉลี่ยรอบละ {_mb(plan['round_budget'])}/เดือน"
+        f"งบทั้งปี {_mb(plan['total_budget'])} · เฉลี่ยเดือนละ {_mb(plan['round_budget'])}"
         if plan["period_type"] == "yearly" else
-        f"งบรวมทั้งร้านรอบเดือนนี้ ({_mb(plan['round_budget'])})"
+        f"งบที่ตั้งไว้รอบนี้ {_mb(plan['round_budget'])}"
     )
     if plan["is_filtered"]:
-        scope_note = f"กำลังดูเฉพาะ: {plan['filter_label']} (ได้รับส่วนแบ่ง {_mb(plan['used_budget'])} จากงบรวมทั้งร้าน · ไม่นับงบซ้ำ)"
+        scope_note = f"กำลังดูเฉพาะ: {plan['filter_label']} (ได้งบ {_mb(plan['used_budget'])} จากงบรวมทั้งร้าน)"
     else:
-        scope_note = "จัดลำดับร่วมกันทั้งร้านภายใต้งบเดียวก่อน แล้วค่อยแยกงานตามโรงงาน"
+        scope_note = "ระบบเรียงรุ่นที่ด่วนสุดของทั้งร้านก่อน แล้วค่อยแบ่งงานให้แต่ละโรงงาน"
 
     hero = (
         f'<div class="bp-hero">'
         f'<div class="bp-hero-top">'
-        f'<div><div class="bp-hero-title">สรุปงบประมาณและคิวจัดซื้อรอบนี้</div>'
+        f'<div><div class="bp-hero-title">ผลคำนวณงบและรายการสั่งซื้อรอบนี้</div>'
         f'<p class="bp-hero-sub">{_e(period_sub)} · {_e(scope_note)}</p></div>'
         f'<div style="display:flex;gap:8px;flex-wrap:wrap">'
         f'<span class="bp-pill-note">{_e(fac_badge)}</span>'
@@ -483,80 +530,88 @@ def render_plan_html(plan, queue_tab, bus_fn):
         f'</div>'
         f'<div class="bp-bar-track"><div class="bp-bar-fill{" warn" if pct_used >= 92 else ""}" style="width:{pct_used:.1f}%"></div></div>'
         f'<div class="bp-kpis">'
-        f'<div class="bp-kpi"><div class="lb">งบรวมต่อรอบที่ตั้งไว้</div><div class="v">{_mb(plan["round_budget"])}</div>'
-        f'<div class="sub">ใช้รวมทั้งร้าน {pct_used:.0f}% ({_mb(plan["global_used_budget"])})</div></div>'
-        f'<div class="bp-kpi ok"><div class="lb">{"ส่วนแบ่งในขอบเขตนี้" if plan["is_filtered"] else "อยู่ในงบ · แนะนำสั่งรอบนี้"}</div>'
+        f'<div class="bp-kpi"><div class="lb">งบที่ตั้งไว้รอบนี้</div><div class="v">{_mb(plan["round_budget"])}</div>'
+        f'<div class="sub">ใช้ไปแล้วทั้งร้าน {pct_used:.0f}% ({_mb(plan["global_used_budget"])})</div></div>'
+        f'<div class="bp-kpi ok"><div class="lb">{"สั่งซื้อได้ในโรงงานนี้" if plan["is_filtered"] else "สั่งซื้อได้รอบนี้"}</div>'
         f'<div class="v">{plan["in_cnt"]:,} รุ่น</div>'
         f'<div class="sub">ใช้เงินประมาณ {_mb(plan["used_budget"])}</div></div>'
-        f'<div class="bp-kpi {"warn" if (plan["over_cnt"] or plan["missing_price_cnt"]) else "ok"}"><div class="lb">งบรวมคงเหลือ / รอไปรอบหน้า</div>'
+        f'<div class="bp-kpi {"warn" if (plan["over_cnt"] or plan["missing_price_cnt"]) else "ok"}"><div class="lb">เงินคงเหลือ / รอรอบหน้า</div>'
         f'<div class="v">{_mb(plan["global_remain_budget"])}</div>'
-        f'<div class="sub">เกินงบ {plan["over_cnt"]:,} รุ่น'
-        + (f' · รอยืนยันราคา {plan["missing_price_cnt"]:,} รุ่น' if plan["missing_price_cnt"] else '') + '</div></div>'
-        f'<div class="bp-kpi bad"><div class="lb">ของค้างในขอบเขตนี้ (ห้ามสั่งซ้ำ)</div><div class="v">{len(plan["hold_clear"]):,} รุ่น</div>'
-        f'<div class="sub">และมีของสั่งรอเข้าที่ต้องตาม {len(plan["follow_up"]):,} รุ่น</div></div>'
+        f'<div class="sub">งบไม่พอ {plan["over_cnt"]:,} รุ่น'
+        + (f' · ยังไม่มีราคา {plan["missing_price_cnt"]:,} รุ่น' if plan["missing_price_cnt"] else '') + '</div></div>'
+        f'<div class="bp-kpi bad"><div class="lb">ของค้างคลัง (ห้ามสั่งเพิ่ม)</div><div class="v">{len(plan["hold_clear"]):,} รุ่น</div>'
+        f'<div class="sub">และมีของที่สั่งไปแล้วต้องเช็ก {len(plan["follow_up"]):,} รุ่น</div></div>'
         f'</div></div>'
     )
 
     def _pbtn(r):
+        picture = thumb(r["product_id"], r["product_name"], 40) if thumb else ""
         return (
-            f'<button type="button" class="bp-prod-btn" {bus_fn("p:" + str(r["product_id"]))}>'
-            f'{_e(r["product_name"])}</button>'
-            f'<div class="muted small">{_e(r["product_id"])} · {_e(r["mch1_name"] or "-")}</div>'
+            f'<button type="button" class="bp-prod-btn bp-prod-with-photo" {bus_fn("p:" + str(r["product_id"]))}>'
+            f'{picture}<span>{_e(r["product_name"])}'
+            f'<small class="muted">{_e(r["product_id"])} · {_e(r["mch1_name"] or "-")}</small></span></button>'
         )
 
     if queue_tab == "follow":
-        rows = plan["follow_up"][:30]
+        rows = plan["follow_up"][:15]
         if rows:
             trs = "".join(
                 f'<tr><td>{_pbtn(r)}</td>'
                 f'<td><b>{_e(r["factory"])}</b><div class="muted small">{_e(r["purchaser"])}</div></td>'
                 f'<td class="r">{_int(r["stock_qty"])}</td>'
                 f'<td class="r"><b>{_int(r["repeat_qty"])}</b></td>'
+                f'<td>{("<b>" + _e(str(r["next_eta"])[:10]) + "</b>") if r.get("next_eta") else "<span class=\"bp-tag warn\">ยังไม่มีข้อมูล</span>"}</td>'
                 f'<td class="r">{"<b>" + _int(r["reserve_qty"]) + "</b>" if r["reserve_qty"] > 0 else "-"}</td>'
                 f'<td><span class="bp-tag {"warn" if (r["reserve_qty"] > 0 or r.get("true_shortage", 0) > 0) else "ok"}">{_e(r["advice"])}</span></td></tr>'
                 for r in rows
             )
+            more_note = f" · แสดง {len(rows):,} อันดับแรก" if len(plan["follow_up"]) > len(rows) else ""
             body = (
-                f'<div class="bp-card"><h3>กองที่ 1 · ตามของที่สั่งไว้แล้ว ({len(plan["follow_up"]):,} รุ่น)</h3>'
-                f'<p class="desc">รุ่นที่มีใบสั่งซื้อรอเข้าอยู่แล้ว — ถ้ายอดรอเข้าครอบคลุมเป้าแล้วระบบจะไม่ให้สั่งซ้ำ</p>'
-                f'<table class="t"><thead><tr><th>สินค้า (คลิกดูรายละเอียด)</th><th>โรงงาน / ผู้ดูแล</th>'
-                f'<th class="r">ในคลัง (ชิ้น)</th><th class="r">สั่งรอเข้า (ชิ้น)</th><th class="r">ลูกค้าจอง (ชิ้น)</th>'
-                f'<th>สิ่งที่ควรทำ</th></tr></thead><tbody>{trs}</tbody></table></div>'
+                f'<div class="bp-card"><h3>เช็กของที่สั่งไปแล้ว ({len(plan["follow_up"]):,} รุ่น{more_note})</h3>'
+                f'<p class="desc">ยืนยันวันของเข้ากับโรงงานก่อน (ช่องที่ขึ้น <b>ยังไม่มีข้อมูล</b> ให้โทรเช็กวันรับ) ถ้าจำนวนที่สั่งยังไม่พอ ค่อยดูเฉพาะส่วนที่ขาดในคิวเสนอซื้อ</p>'
+                f'<table class="t"><thead><tr><th>ชื่อสินค้า (กดดูรูปและรายละเอียด)</th><th>โรงงาน / คนดูแล</th>'
+                f'<th class="r">มีในคลัง</th><th class="r">กำลังมา</th><th>วันของเข้า (ETA)</th><th class="r">ลูกค้าจอง</th>'
+                f'<th>ต้องทำอะไร</th></tr></thead><tbody>{trs}</tbody></table></div>'
             )
         else:
-            body = '<div class="bp-card"><h3>กองที่ 1 · ตามของที่สั่งไว้แล้ว</h3><p class="desc">ไม่พบรายการที่ต้องตามของรอเข้าในเงื่อนไขที่เลือก</p></div>'
+            body = '<div class="bp-card"><h3>เช็กของที่สั่งไปแล้ว</h3><p class="desc">ไม่มีรายการที่ต้องตามของเข้าในโรงงานที่เลือก</p></div>'
 
     elif queue_tab == "hold":
-        rows = plan["hold_clear"][:30]
+        rows = plan["hold_clear"][:15]
+        show_capital = any(r["clear_capital"] is not None for r in plan["hold_clear"])
+        capital_header = '<th class="r">ต้นทุนส่วนที่เสนอให้ระบาย</th>' if show_capital else ""
         if rows:
             trs = "".join(
                 f'<tr><td>{_pbtn(r)}</td>'
                 f'<td><b>{_e(r["factory"])}</b><div class="muted small">{_e(r["purchaser"])}</div></td>'
                 f'<td class="r">{_int(r["stock_qty"])}</td>'
-                f'<td class="r"><b>{_mb(r["stuck_val"])}</b></td>'
-                f'<td><span class="bp-tag bad">{_e(r["advice"])}</span></td></tr>'
+                f'<td class="r"><b>{_int(r["clear_qty"])}</b></td>'
+                + (f'<td class="r">{_mb(r["clear_capital"]) if r["clear_capital"] is not None else "ยังไม่มีต้นทุน"}</td>'
+                   if show_capital else "")
+                + f'<td><span class="bp-tag bad">{_e(r["advice"])}</span></td></tr>'
                 for r in rows
             )
+            more_note = f" · แสดง {len(rows):,} อันดับแรก" if len(plan["hold_clear"]) > len(rows) else ""
             body = (
-                f'<div class="bp-card"><h3>กองที่ 3 · หยุดสั่ง / พิจารณาระบาย ({len(plan["hold_clear"]):,} รุ่น)</h3>'
-                f'<p class="desc">รุ่นเหล่านี้มีของค้างในคลังเกินจำเป็น — กันออกจากงบสั่งซื้อรอบนี้แล้ว และควรส่งให้ทีมการตลาดช่วยระบาย</p>'
-                f'<table class="t"><thead><tr><th>สินค้า (คลิกดูรายละเอียด)</th><th>โรงงาน / ผู้ดูแล</th>'
-                f'<th class="r">ของในคลัง (ชิ้น)</th><th class="r">มูลค่าค้าง</th>'
-                f'<th>คำแนะนำ</th></tr></thead><tbody>{trs}</tbody></table></div>'
+                f'<div class="bp-card"><h3>ของค้างคลัง · ห้ามสั่งเพิ่ม ({len(plan["hold_clear"]):,} รุ่น{more_note})</h3>'
+                f'<p class="desc">ของเดิมยังเหลือเยอะ ระบบกันออกจากงบให้แล้ว กดปุ่มด้านบนเพื่อส่งให้การตลาดช่วยระบายได้เลย</p>'
+                f'<table class="t"><thead><tr><th>ชื่อสินค้า (กดดูรูปและรายละเอียด)</th><th>โรงงาน / คนดูแล</th>'
+                f'<th class="r">เหลือในคลัง</th><th class="r">ชิ้นที่เสนอให้ระบาย</th>{capital_header}'
+                f'<th>ต้องทำอะไร</th></tr></thead><tbody>{trs}</tbody></table></div>'
             )
         else:
-            body = '<div class="bp-card"><h3>กองที่ 3 · หยุดสั่ง / พิจารณาระบาย</h3><p class="desc">ไม่พบสินค้าค้างในเงื่อนไขที่เลือก</p></div>'
+            body = '<div class="bp-card"><h3>ของค้างคลัง · ห้ามสั่งเพิ่ม</h3><p class="desc">ไม่มีของค้างในโรงงานที่เลือก</p></div>'
 
     else:
-        rows = plan["reorder"][:35]
+        rows = plan["reorder"][:15]
         if rows:
             def _status_cell(r):
                 if r["budget_status"] == "approved":
-                    tag = '<span class="bp-tag ok">อยู่ในงบ · สั่งรอบนี้</span>'
+                    tag = '<span class="bp-tag ok">สั่งรอบนี้ได้</span>'
                 elif r["budget_status"] == "missing_price":
-                    tag = '<span class="bp-tag warn">รอยืนยันราคาซื้อ</span>'
+                    tag = '<span class="bp-tag warn">ยังไม่มีราคาซื้อ</span>'
                 else:
-                    tag = '<span class="bp-tag bad">เกินงบ · รอไปรอบหน้า</span>'
+                    tag = '<span class="bp-tag bad">งบไม่พอ · รอรอบหน้า</span>'
                 extra = ""
                 if plan["has_cost"] and not r["has_real_cost"] and not r["missing_price"]:
                     extra = " · ใช้ราคาขายอ้างอิง"
@@ -571,20 +626,21 @@ def render_plan_html(plan, queue_tab, bus_fn):
                 + (f'<div class="muted small">จอง {_int(r["reserve_qty"])}</div>' if r["reserve_qty"] > 0 else '')
                 + f'</td>'
                 f'<td class="r"><b>{_int(r["order_qty"])} ชิ้น</b><div class="muted small">'
-                + ('รอยืนยันราคา' if r["missing_price"] else _mb(r["est_cost"]))
+                + ('ยังไม่มีราคา' if r["missing_price"] else _mb(r["est_cost"]))
                 + f'</div></td>'
                 f'<td>{_status_cell(r)}</td></tr>'
                 for r in rows
             )
+            more_note = f" · แสดง {len(rows):,} อันดับด่วนสุด" if len(plan["reorder"]) > len(rows) else ""
             body = (
-                f'<div class="bp-card"><h3>กองที่ 2 · คิวสั่งเติมตามลำดับความสำคัญ ({len(plan["reorder"]):,} รุ่น)</h3>'
-                f'<p class="desc">คำนวณส่วนขาดจริงหลังหักยอดจองและนับของรอเข้าแล้ว · เลขลำดับ (#) คือคิวร่วมทั้งร้านภายใต้งบเดียว</p>'
-                f'<table class="t"><thead><tr><th class="r">คิวรวม</th><th>สินค้า (คลิกดูรูปและกำไร)</th><th>โรงงาน / ผู้ดูแล</th>'
-                f'<th class="r">ขาย/เดือน</th><th class="r">คลัง / รอเข้า</th>'
-                f'<th class="r">แนะนำเติม</th><th>สถานะงบ</th></tr></thead><tbody>{trs}</tbody></table></div>'
+                f'<div class="bp-card"><h3>รายการที่ต้องสั่งซื้อเพิ่ม ({len(plan["reorder"]):,} รุ่น{more_note})</h3>'
+                f'<p class="desc">ระบบหักยอดลูกค้าจองและนับของที่กำลังมาให้แล้ว รุ่นบนสุดคือด่วนสุดของร้าน</p>'
+                f'<table class="t"><thead><tr><th class="r">ลำดับ</th><th>ชื่อสินค้า (กดดูรูปและรายละเอียด)</th><th>โรงงาน / คนดูแล</th>'
+                f'<th class="r">ขายเฉลี่ย/ด.</th><th class="r">ในคลัง / กำลังมา</th>'
+                f'<th class="r">ควรสั่งเพิ่ม</th><th>สั่งรอบนี้ได้ไหม</th></tr></thead><tbody>{trs}</tbody></table></div>'
             )
         else:
-            body = '<div class="bp-card"><h3>กองที่ 2 · คิวสั่งเติมตามลำดับความสำคัญ</h3><p class="desc">ไม่พบสินค้าที่ต้องสั่งเติมเพิ่มในเงื่อนไขที่เลือก</p></div>'
+            body = '<div class="bp-card"><h3>รายการที่ต้องสั่งซื้อเพิ่ม</h3><p class="desc">ไม่มีรุ่นที่ต้องสั่งซื้อเพิ่มในโรงงานที่เลือก</p></div>'
 
     fac_box = ""
     if len(plan["factory_summary"]) > 1:
@@ -596,21 +652,15 @@ def render_plan_html(plan, queue_tab, bus_fn):
             f'<td class="r">{f["hold_n"]:,}</td></tr>'
             for f in plan["factory_summary"][:12]
         )
+        n_fac_ok = sum(1 for f in plan["factory_summary"] if f["approved_n"] > 0)
         fac_box = (
-            f'<div class="bp-card"><h3>สรุปส่วนแบ่งงบรวมแยกตามโรงงานและผู้ดูแล (Top 12)</h3>'
-            f'<p class="desc">ผลรวมทุกโรงงานไม่เกินงบรวมที่ตั้งไว้ ใช้ดูภาพรวมก่อนแยกงานให้คนจัดซื้อแต่ละโรงงาน</p>'
-            f'<table class="t"><thead><tr><th>โรงงาน</th><th>คนจัดซื้อที่ดูแล</th>'
-            f'<th class="r">อนุมัติสั่งรอบนี้</th><th class="r">งบที่ได้รับ</th>'
-            f'<th class="r">รอไปรอบหน้า</th><th class="r">ของค้าง (ห้ามสั่ง)</th></tr></thead>'
-            f'<tbody>{ftrs}</tbody></table></div>'
+            f'<details class="bp-details">'
+            f'<summary><span>ดูสรุปงบแยกตามโรงงาน ({n_fac_ok} โรงงานที่ได้สั่งรอบนี้ · กดเพื่อเปิดดู)</span>'
+            f'<span class="hint">ผลรวมไม่เกินงบที่ตั้งไว้ ▾</span></summary>'
+            f'<table class="t"><thead><tr><th>โรงงาน</th><th>คนดูแล</th>'
+            f'<th class="r">ได้สั่งรอบนี้</th><th class="r">ใช้งบไป</th>'
+            f'<th class="r">รอรอบหน้า</th><th class="r">ของค้าง (ห้ามสั่ง)</th></tr></thead>'
+            f'<tbody>{ftrs}</tbody></table></details>'
         )
 
-    steps_guide = (
-        '<div class="bp-step-bar">'
-        '<div class="bp-step"><span class="bp-step-n">1</span><div><b>เลือกคนจัดซื้อ หรือ โรงงาน</b><span>ดูแยกตามโรงงานที่ถึงรอบ โดยยังคงคิวจัดสรรจากงบรวมทั้งร้าน</span></div></div>'
-        '<div class="bp-step"><span class="bp-step-n">2</span><div><b>กรอกงบ (รายเดือน หรือ รายปี)</b><span>พิมพ์งบแล้วกดบันทึก ระบบจะคำนวณคิวใหม่และเก็บประวัติแยกรอบให้</span></div></div>'
-        '<div class="bp-step"><span class="bp-step-n">3</span><div><b>ส่งคิวที่อนุมัติเข้า Task</b><span>ปุ่มจะเปิดให้ส่งเฉพาะเมื่องบตรงกับคิวล่าสุดแล้วเท่านั้น</span></div></div>'
-        '</div>'
-    )
-
-    return f'{PLANNER_CSS}<div class="bp-wrap">{steps_guide}{hero}{body}{fac_box}</div>'
+    return f'{PLANNER_CSS}<div class="bp-wrap">{hero}{body}{fac_box}</div>'
