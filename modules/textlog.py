@@ -42,10 +42,20 @@ def read_log(last=20):
     return lines[-last:]
 
 
+def read_deleted_rows(last=20):
+    """อ่านแถวเดิมที่สำรองไว้ก่อนแก้หรือลบ (backup/deleted_rows.txt)"""
+    p = path("backup", "deleted_rows.txt")
+    if not os.path.exists(p):
+        return []
+    with open(p, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    return lines[-last:]
+
+
 def backup_tables(db, tables=None):
     folder = path("backup", datetime.now().strftime("%Y%m%d_%H%M%S"))
     os.makedirs(folder, exist_ok=True)
-    total = 0
+    total, backed = 0, 0
     for t in tables or DATA_TABLES:
         if not db.table_exists(t):      # ตารางที่ยังไม่มี (เช่น โหลดครั้งก่อนหยุดกลางทาง) ข้ามไป
             continue
@@ -56,7 +66,8 @@ def backup_tables(db, tables=None):
                 w.writeheader()
                 w.writerows(rows)
         total += len(rows)
-    log("สำรองข้อมูล", f"{len(tables or DATA_TABLES)} ตาราง {total} แถว -> {folder}")
+        backed += 1
+    log("สำรองข้อมูล", f"{backed} ตาราง {total} แถว -> {folder}")
     return folder, total
 
 
@@ -83,10 +94,13 @@ def _sql_value(v):
 
 
 def export_dump(db, filename):
-    """เขียนไฟล์ .sql ที่มีทั้งโครงตาราง + ข้อมูล (นำไปรันใน MySQL ได้ทันที)"""
+    """เขียนไฟล์ .sql ที่มีทั้งโครงตาราง (01_schema + 02_overview_plan) + ข้อมูลทุกตาราง (นำไปรันใน MySQL ได้ทันที)"""
     out = path("output", filename)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     schema = open(path("sql", "01_schema.sql"), encoding="utf-8").read()
+    plan_sql_path = path("sql", "02_overview_plan.sql")
+    if os.path.exists(plan_sql_path):
+        schema += "\n\n" + open(plan_sql_path, encoding="utf-8").read()
     n = 0
     with open(out, "w", encoding="utf-8") as f:
         f.write("-- dump ฐานข้อมูลระบบวิเคราะห์สุขภาพสินค้า\n")
@@ -97,6 +111,8 @@ def export_dump(db, filename):
             f.write(f"DROP TABLE IF EXISTS {t};\n")
         f.write("\n" + schema + "\n")
         for t in DATA_TABLES:
+            if not db.table_exists(t):
+                continue
             rows = db.query(f"SELECT * FROM {t}")
             if not rows:
                 continue

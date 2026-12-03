@@ -37,6 +37,9 @@ def prepare(rebuild=False):
         print("สร้างฐาน work/dev.sqlite + คำนวณครั้งแรก (ราว 1 นาที) ...")
         db = DB("sqlite").connect()
         db.run_file(os.path.join(ROOT, "sql", "01_schema.sql"))
+        p2 = os.path.join(ROOT, "sql", "02_overview_plan.sql")
+        if os.path.exists(p2):
+            db.run_file(p2)
         import_folder(db, test_data, replace=False)
         m, n = run_analysis(db, verbose=False)
         db.conn.close()

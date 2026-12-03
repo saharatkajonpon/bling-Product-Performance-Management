@@ -104,3 +104,60 @@ def run_checks(db):
     rows = db.run_file(path("sql", "16_checks.sql"), return_last=True) or []
     log("ตรวจข้อความขัดกัน", f"พบ {len(rows)} จุด")
     return rows
+
+
+# ตารางอ้างอิง/ตารางทีมที่อาจมีน้อยกว่า 30 แถวตามธรรมชาติของระบบ (เกณฑ์ 5.c ยกเว้นตาราง lookup)
+LOOKUP_OR_OPTIONAL_TABLES = {
+    "category", "blf_class", "branch", "calendar",
+    "product_cost", "promo_price", "team_feedback",
+    "overview_action_plan", "group_product_action",
+}
+
+
+def audit_database(db):
+    """ตรวจคุณภาพฐานข้อมูลเทียบเกณฑ์ 5.c (จำนวนตาราง >= 3, มี PK/FK, ตารางข้อมูลหลัก >= 30 แถว, ไม่มีข้อขัดกัน)"""
+    from modules.db import DATA_TABLES
+    from modules.er_diagram import parse_schema
+    schema = parse_schema()
+    rows = []
+    main_ok = True
+    n_pk, n_fk = 0, 0
+    for t in DATA_TABLES:
+        exists = db.table_exists(t)
+        cnt = int((db.one(f"SELECT COUNT(*) AS n FROM `{t}`") or {}).get("n") or 0) if exists else -1
+        info = schema.get(t, {"pk": set(), "fks": []})
+        has_pk = bool(info["pk"])
+        has_fk = bool(info["fks"])
+        if exists and has_pk:
+            n_pk += 1
+        if exists and has_fk:
+            n_fk += 1
+        kind = "lookup/ทีม" if t in LOOKUP_OR_OPTIONAL_TABLES else "ข้อมูลหลัก"
+        if not exists:
+            status = "ยังไม่สร้าง"
+            if kind == "ข้อมูลหลัก":
+                main_ok = False
+        elif kind == "ข้อมูลหลัก":
+            status = "ผ่าน (>=30)" if cnt >= 30 else "ต่ำกว่า 30 แถว"
+            if cnt < 30:
+                main_ok = False
+        else:
+            status = f"{cnt:,} แถว" if cnt > 0 else "ว่าง (เพิ่มผ่าน CRUD ได้)"
+        rows.append(dict(
+            table=t, kind=kind, exists=exists, rows=cnt,
+            pk=", ".join(sorted(info["pk"])) or "-",
+            fk=", ".join(f"{c}->{r}" for c, r in info["fks"]) or "-",
+            status=status,
+        ))
+    existing = [r for r in rows if r["exists"]]
+    conflicts = run_checks(db) if db.table_exists("product_health") and db.one("SELECT m FROM calc_param") else []
+    return dict(
+        tables=rows,
+        n_tables=len(existing),
+        n_pk=n_pk,
+        n_fk=n_fk,
+        pass_table_count=len(existing) >= 3,
+        pass_main_rows=main_ok,
+        conflicts=conflicts,
+        pass_conflicts=len(conflicts) == 0,
+    )

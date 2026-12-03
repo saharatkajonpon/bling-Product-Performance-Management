@@ -131,10 +131,17 @@ def insight1(db, top=10, show_sql=False):
     print(f"\n  📄 บันทึกแผนไว้ที่ {p}")
     if show_sql:
         sqlview.ask_show(["i1_stock_groups.sql", "i1_clear_list.sql"])
+    pareto_pts = {}
+    for tgt in (60, 80, 90):
+        nt = next((int(r["priority_no"]) for r in lst if float(r["cum_pct"] or 0) >= tgt), len(lst))
+        vt = sum(float(r["clear_value"] or 0) for r in lst[:nt])
+        pareto_pts[tgt] = (nt, vt)
     return dict(stuck_value=stuck_val, stuck_pct=stuck_pct, n_items=len(lst), n80=n80,
                 n_groups=sum(int(g["items"]) for g in groups if g["grp_no"] in (1, 2, 3)),
                 hidden_n=hidden_n, hidden_value=hidden_v, value80=val80,
-                has_cost=has_cost, fallback_n=fallback_n)
+                has_cost=has_cost, fallback_n=fallback_n,
+                groups=groups, rows=lst, val_label=val_label, basis_note=basis_note,
+                pareto_points=pareto_pts)
 
 
 # ---------------------------------------------------------------------------
@@ -502,18 +509,47 @@ def insight6(db, top=10, show_sql=False):
     was_push = sum(v for (f, _t), v in grid.items() if f == "ดัน")
     stay = grid.get(("ดัน", "ดัน"), 0)
     lost_baht = sum(float(r["baht_before"] or 0) for r in dropped)
+    # ทดสอบทางสถิติ Chi-square of independence บนตารางย้ายกลุ่ม (SQL ไม่มีฟังก์ชัน p-value จึงใช้ scipy)
+    mat = [[grid.get((f, t), 0) for t in tos] for f in froms]
+    chi2_res = None
+    if len(froms) >= 2 and len(tos) >= 2:
+        nz_rows = [i for i, r in enumerate(mat) if sum(r) > 0]
+        nz_cols = [j for j in range(len(tos)) if sum(mat[i][j] for i in nz_rows) > 0]
+        if len(nz_rows) >= 2 and len(nz_cols) >= 2:
+            from scipy import stats
+            sub = [[mat[i][j] for j in nz_cols] for i in nz_rows]
+            chi2_v, p_v, dof, _ = stats.chi2_contingency(sub)
+            chi2_res = dict(chi2=float(chi2_v), p=float(p_v), dof=int(dof),
+                            n=int(sum(sum(r) for r in sub)))
     section("สรุป")
     print(f"  📉 สินค้า 'ดัน' เมื่อ 3 ด. ก่อน {was_push} ตัว · ยังดันอยู่ {stay} ตัว"
           f" ({pct(100 * stay / was_push if was_push else 0)}) · หลุด {len(dropped)} ตัว")
     print(f"  💰 ตัวที่หลุดเคยทำเงินรวม {mb(lost_baht)}/เดือน (ยอดขายปกติ ณ 3 ด. ก่อน)")
+    if chi2_res:
+        fp = "< 0.0001" if chi2_res["p"] < 0.0001 else f"= {chi2_res['p']:.4f}"
+        verdict = "สัมพันธ์กับกลุ่มเดิมอย่างมีนัยสำคัญ (p < 0.05)" if chi2_res["p"] < 0.05 else "ยังไม่พบความสัมพันธ์อย่างมีนัยสำคัญ"
+        print(f"  🧪 ทดสอบ Chi-square (n={chi2_res['n']:,}, df={chi2_res['dof']}): χ² = {chi2_res['chi2']:.2f}, p {fp} → {verdict}")
     hdr = [("priority_no", "ลำดับ"), ("product_id", "รหัส"), ("peer_name", "หมวด"),
            ("stars_before", "ดาวเดิม"), ("stars_now", "ดาวตอนนี้"), ("now_decision", "ตอนนี้"),
            ("headline", "เหตุผล"), ("baht_before", "เคยทำเงิน (บาท/ด.)")]
     section(f"แผนทำต่อ: ตรวจ {min(top, len(dropped))} ตัวแรกที่หลุดจาก 'ดัน' (เรียงตามเงินที่เคยทำ)")
     table(dropped[:top], hdr, {"baht_before": baht})
+    if froms and tos:
+        charts.heatmap(froms, tos, mat,
+                       f"ตารางย้ายกลุ่มคำแนะนำ ({no_to_ym(m - 3)} → {ym})",
+                       f"i6_transition_{ym}",
+                       xlabel=f"คำแนะนำปัจจุบัน ({ym})", ylabel=f"3 เดือนก่อน ({no_to_ym(m - 3)})")
+    if dropped:
+        charts.bar([r["product_id"] for r in dropped[:top]],
+                   [float(r["baht_before"] or 0) / 1e3 for r in dropped[:top]],
+                   f"สินค้าที่หลุดจาก 'ดัน' สูงสุด {min(top, len(dropped))} ตัวแรก (พันบาท/ด. · {no_to_ym(m - 3)} → {ym})",
+                   "พันบาท/เดือน (ยอดปกติเดิม)", f"i6_dropped_{ym}", highlight=0, value_fmt="{:,.0f}")
     lines = [f"Insight 6 · สินค้าที่หลุดจาก 'ดัน' ({no_to_ym(m - 3)} → {ym})",
-             f"หลุด {len(dropped)} จาก {was_push} ตัว · เคยทำเงิน {mb(lost_baht)}/เดือน",
-             "แผนทำต่อ (เรียงลำดับ):",
+             f"หลุด {len(dropped)} จาก {was_push} ตัว · เคยทำเงิน {mb(lost_baht)}/เดือน"]
+    if chi2_res:
+        fp = "< 0.0001" if chi2_res["p"] < 0.0001 else f"= {chi2_res['p']:.4f}"
+        lines.append(f"Chi-square test: chi2 = {chi2_res['chi2']:.2f}, df = {chi2_res['dof']}, p {fp}")
+    lines += ["แผนทำต่อ (เรียงลำดับ):",
              "1. การตลาด: ตรวจสาเหตุตัวที่เคยทำเงินมากก่อน (ของขาด? คู่แข่ง? ราคา?) ภายใน 1 เดือน",
              "2. ตัวที่หลุดเพราะของขาด: ส่งให้จัดซื้อ (ดูแท็บ 'ของขาด')",
              "3. ดูตารางนี้ทุกเดือน เพื่อจับสินค้าที่เริ่มตกก่อนจะกลายเป็นของจม"]
@@ -521,7 +557,9 @@ def insight6(db, top=10, show_sql=False):
     print(f"\n  📄 บันทึกแผนไว้ที่ {p}")
     if show_sql:
         sqlview.ask_show(["i6_transition.sql", "i6_dropped.sql"])
-    return dict(was_push=was_push, stay=stay, dropped=len(dropped))
+    return dict(was_push=was_push, stay=stay, dropped=len(dropped),
+                froms=froms, tos=tos, grid=grid, rows=dropped, lost_baht=lost_baht,
+                chi2=chi2_res, from_ym=no_to_ym(m - 3), to_ym=ym)
 
 
 def insight7(db, top=10, show_sql=False):

@@ -22,6 +22,8 @@ def main():
     db = DB().connect(create_db=True)
     db.drop_all()
     db.run_file(path("sql", "01_schema.sql"))
+    if os.path.exists(path("sql", "02_overview_plan.sql")):
+        db.run_file(path("sql", "02_overview_plan.sql"))
     for t, n in importer.import_folder(db, path("data", "team_demo"), replace=True).items():
         print(f"  {t:22s} {n:>9,} แถว")
     print("\n=== 2/2 คำนวณสุขภาพสินค้า ===")
