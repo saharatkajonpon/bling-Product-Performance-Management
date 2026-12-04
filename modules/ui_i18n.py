@@ -183,7 +183,7 @@ return {
   mode: function (b) { var s = shell(b); if (!s) return; var d = !s.classList.contains('theme-dark'); setMode(s, d); store('bling-mode', d ? 'dark' : 'light'); },
   restore: function (img) {
     var s = shell(img); if (!s) return;
-    if (load('bling-mode') === 'dark') setMode(s, true);
+    setMode(s, load('bling-mode') !== 'light');
     if (load('bling-lang') === 'en') setTimeout(function () { setLang(s, true); }, 300);
   }
 };

@@ -469,6 +469,45 @@ def clear_group_plan(db, d):
     return n_prod, n_custom
 
 
+def delete_task_items(db, items):
+    """ลบ Task เฉพาะรายการที่เลือก [(group_key, product_id), ...] พร้อมสำรองแถวเดิมลง backup/deleted_rows.txt"""
+    ensure_tables(db)
+    pairs = [(str(g), str(p)) for g, p in (items or []) if g and p]
+    if not pairs:
+        return 0
+    from modules.textlog import backup_rows, log
+    old_rows = []
+    deleted = 0
+    for g, p in pairs:
+        rows = db.query("SELECT * FROM group_product_action WHERE group_key = ? AND product_id = ?", (g, p))
+        if rows:
+            old_rows.extend(rows)
+            deleted += db.execute("DELETE FROM group_product_action WHERE group_key = ? AND product_id = ?", (g, p))
+    db.conn.commit()
+    if old_rows:
+        backup_rows("group_product_action", old_rows, "ลบ Task ที่เลือก")
+        log("ลบ Task ที่เลือก", f"{deleted} รายการ")
+    return deleted
+
+
+def clear_all_tasks(db, group_key=""):
+    """ล้าง Task ทั้งหมด (หรือเฉพาะกลุ่มที่กรองอยู่) พร้อมสำรองแถวเดิมลง backup/deleted_rows.txt"""
+    ensure_tables(db)
+    from modules.textlog import backup_rows, log
+    g = (group_key or "").strip()
+    if g:
+        old_rows = db.query("SELECT * FROM group_product_action WHERE group_key = ?", (g,))
+        deleted = db.execute("DELETE FROM group_product_action WHERE group_key = ?", (g,))
+    else:
+        old_rows = db.query("SELECT * FROM group_product_action")
+        deleted = db.execute("DELETE FROM group_product_action")
+    db.conn.commit()
+    if old_rows:
+        backup_rows("group_product_action", old_rows, f"ล้าง Task ทั้งหมด ({g or 'ทุกกลุ่ม'})")
+        log("ล้าง Task ทั้งหมด", f"group={g or 'all'} | {deleted} รายการ")
+    return deleted
+
+
 def chart_svg(points, has_cost):
     """กราฟย่อยแยกหน่วย ใช้แกนเดือนตรงกัน และเปิดดูค่ารายเดือนได้"""
     if not points:
