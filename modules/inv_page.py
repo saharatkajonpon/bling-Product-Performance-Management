@@ -114,9 +114,11 @@ def page(db):
               f'<div class="muted">เดือนข้อมูล {_e(no_to_ym(m))} · สต็อก{"จากไฟล์สิ้นเดือน" if snap else "วันนี้ (ยังไม่มีไฟล์สิ้นเดือน)"} · '
               f'สินค้า {_n(s["sku"])} ตัว (ACTIVE + Discontinued) · เงินเป็นทุน (แปลงตัวเลขแล้ว)</div></div>')
         _show(_kpis([
-            ("📦", "มูลค่าสต็อกทั้งหมด (ทุน)", f"{mb(s['coi_stock'])} ล้าน", "ทุกสินค้าในขอบเขต", "info"),
-            ("🧱", "ของเกิน (เกินที่ต้องมี + 2 เดือน)", f"{mb(s['excess_coi'])} ล้าน",
-             f"{_n(s['excess_coi'] / s['coi_stock'] * 100 if s['coi_stock'] else 0)}% ของสต็อก · {_n(s['over_n'])} ตัว", "wait"),
+            ("📦", "มูลค่าสต็อกในคลัง (ทุน)", f"{mb(s['coi_stock'])} ล้าน",
+             f"สั่งไว้ ยังไม่เข้าคลัง {mb(s['incoming_cost'])} ล้าน (ไม่รวมในตัวเลขนี้)", "info"),
+            ("🧱", "ของเกินที่อยู่ในคลังแล้ว (ทุน)", f"{mb(s['warehouse_excess'])} ล้าน",
+             f"= {((s['warehouse_excess'] or 0) / (s['coi_stock'] or 1) * 100):,.0f}% ของสต็อกในคลัง · ของที่สั่งไว้จะเกินเพิ่มอีก "
+             f"{mb((s['excess_coi'] or 0) - (s['warehouse_excess'] or 0))} ล้าน", "wait"),
             ("🚫", "ของขาด (ยังขายอยู่)", f"{_n(s['out_active'])} ตัว",
              f"เติมแล้วได้กำไรคืน {mb(s['profit_restock'], 2)} ล้าน/เดือน", "bad"),
             ("✅", "สต็อกพอดี", f"{_n(s['bal_n'])} ตัว", f"ไม่เคลื่อนไหว (ซ่อน) {_n(s['inactive_n'])} ตัว", "ok"),
@@ -131,8 +133,8 @@ def page(db):
               '<div class="muted">เรียงตามของเกินมากสุด · คนทำ / คนอนุมัติ = ข้อเสนอของกลุ่ม (แก้ได้ในแท็บ งาน action)</div>' +
               _table(rows, [("inv_b", "สต็อก", lambda v: v), ("product_status", "สินค้า"), ("cls_b", "Class", lambda v: v),
                             ("rule_no", "#"), ("action_th", "ต้องทำอะไร"), ("owner_team", "คนทำ"), ("approver", "คนอนุมัติ"),
-                            ("sku", "ตัว", lambda v: _n(v)), ("coi_stock", "สต็อก (ล้าน)", lambda v: mb(v, 2)),
-                            ("excess_coi", "ของเกิน (ล้าน)", lambda v: mb(v, 2))],
+                            ("sku", "ตัว", lambda v: _n(v)), ("coi_stock", "ในคลัง (ล้าน)", lambda v: mb(v, 2)),
+                            ("excess_coi", "เกินรวมกำลังเข้า (ล้าน)", lambda v: mb(v, 2))],
                      right=("sku", "coi_stock", "excess_coi")) + "</div>")
         U._sql_box(["sql/32_inv_calc.sql"], "SQL จัด 3 ชั้น (ขั้น A → D)")
         U._py_box([IC.run, IC.matrix, IC.summary], "โค้ด Python สั่งคำนวณ + สรุปตาราง 3 ชั้น")
@@ -152,7 +154,7 @@ def page(db):
                                 ("product_status", "สินค้า"), ("cls_b", "Class", lambda v: v), ("inv_b", "สต็อก", lambda v: v),
                                 ("trim_qty", "ขาย/ด.", lambda v: _n(v, 1)), ("stock_qty", "สต็อก", lambda v: _n(v)),
                                 ("repeat_qty", "กำลังมา", lambda v: _n(v)), ("cover_t", "ขายได้อีก (ด.)"),
-                                ("need_month", "ต้องมี (ด.)", lambda v: _n(v, 1)), ("excess_coi", "ของเกิน (บาท)", lambda v: _n(v)),
+                                ("need_month", "ต้องมี (ด.)", lambda v: _n(v, 1)), ("excess_coi", "เกินรวมกำลังเข้า (บาท)", lambda v: _n(v)),
                                 ("profit_restock", "กำไรคืน/ด.", lambda v: _n(v)), ("rule_no", "#"), ("action_th", "ต้องทำอะไร")],
                          right=("trim_qty", "stock_qty", "repeat_qty", "cover_t", "need_month", "excess_coi", "profit_restock"))
                   + "</div>")
@@ -186,7 +188,7 @@ def page(db):
               f'ในตัวขายดี {top.get("sku", 0):,} ตัว · ขายได้อีกเฉลี่ย {top.get("cover_avg")} เดือน (SD {top.get("cover_sd")}) '
               f'แปลว่า<b>ปัญหาหลักคือสั่งตัวขายดีเกิน ไม่ใช่ของขายไม่ออก</b></div>' +
               _table(r1, [("rule_no", "#"), ("inv_status", "สต็อก"), ("product_status", "สินค้า"), ("class_list", "Class"),
-                          ("action_th", "ต้องทำอะไร"), ("sku", "ตัว", lambda v: _n(v)), ("stock_m", "สต็อก (ล้าน)"), ("excess_m", "ของเกิน (ล้าน)"),
+                          ("action_th", "ต้องทำอะไร"), ("sku", "ตัว", lambda v: _n(v)), ("stock_m", "ในคลัง (ล้าน)"), ("excess_m", "เกินรวมกำลังเข้า (ล้าน)"),
                           ("excess_pct", "% ของเกิน"), ("cover_avg", "ขายได้อีก เฉลี่ย"), ("cover_sd", "SD")],
                      right=("sku", "stock_m", "excess_m", "excess_pct", "cover_avg", "cover_sd")) +
               f'<ol class="ic-plan"><li>จัดซื้อ: งดเปิดใบสั่งใหม่ใน #9 จนกว่าจะกลับมาพอดี (ใบที่ส่งออกไปแล้วเลื่อนไม่ได้ เพราะมีค่าฝากของ)</li>'

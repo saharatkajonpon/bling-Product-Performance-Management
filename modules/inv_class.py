@@ -325,6 +325,11 @@ def result_months(db):
 
 
 # ---------------- ผลภาพรวม ----------------
+INCOMING_COST_SQL = "COALESCE(r.repeat_qty * r.coi_unit, 0)"
+# Allocate the projected excess to incoming stock first, then to stock already in the warehouse.
+WAREHOUSE_EXCESS_SQL = f"GREATEST(0, r.excess_coi - GREATEST(0, {INCOMING_COST_SQL}))"
+
+
 def matrix(db, m):
     """ชั้น 1 x ชั้น 2 x ชั้น 3 : จำนวนสินค้า มูลค่าสต็อก (ทุน) และมูลค่าของเกิน"""
     return db.query(
@@ -339,13 +344,14 @@ def matrix(db, m):
 def summary(db, m):
     return db.one(
         "SELECT COUNT(*) AS sku, SUM(COALESCE(coi_stock, 0)) AS coi_stock, SUM(excess_coi) AS excess_coi, "
+        f"SUM({INCOMING_COST_SQL}) AS incoming_cost, SUM({WAREHOUSE_EXCESS_SQL}) AS warehouse_excess, "
         "SUM(CASE WHEN inv_status = 'Stock Out' AND product_status = 'ACTIVE' THEN 1 ELSE 0 END) AS out_active, "
         "SUM(CASE WHEN inv_status = 'Over Stock' THEN 1 ELSE 0 END) AS over_n, "
         "SUM(CASE WHEN inv_status = 'Balanced' THEN 1 ELSE 0 END) AS bal_n, "
         "SUM(CASE WHEN inv_status = 'Inactive' THEN 1 ELSE 0 END) AS inactive_n, "
         "SUM(profit_restock) AS profit_restock, SUM(profit_lost_fixed) AS profit_fixed, "
         "SUM(CASE WHEN data_check IS NOT NULL THEN 1 ELSE 0 END) AS check_n "
-        "FROM inv_result WHERE month_no = ?", (m,))
+        "FROM inv_result r WHERE month_no = ?", (m,))
 
 
 def products(db, m, inv=None, pstat=None, cls=None, rule=None, text="", limit=200):
@@ -507,6 +513,30 @@ def task_update(db, log_id, state, note=None):
     db.execute("UPDATE inv_action_log SET task_state = ?, note = COALESCE(?, note), updated_at = ? WHERE log_id = ?",
                (state, note or None, date.today().isoformat(), int(log_id)))
     log("Inventory Class: แก้สถานะงาน", f"#{log_id} {old['task_state']} -> {state}")
+
+
+def task_edit(db, log_id, product_id, rule_no, state, owner="", note="", *, month=None):
+    """แก้งานได้ทุกช่อง (รหัสสินค้า · เดือน · action · สถานะ · คนรับ · หมายเหตุ) · FK ของฐานข้อมูลกันรหัสที่ไม่มีจริง"""
+    if state not in STATES:
+        raise ValueError("สถานะต้องเป็น: " + " / ".join(STATES))
+    old = db.one("SELECT * FROM inv_action_log WHERE log_id = ?", (int(log_id),))
+    if not old:
+        raise ValueError(f"ไม่มีงานเลขที่ {log_id}")
+    pid = str(product_id or "").strip()
+    if not pid:
+        raise ValueError("ต้องใส่รหัสสินค้า")
+    if not db.one("SELECT product_id FROM product WHERE product_id = ?", (pid,)):
+        raise ValueError(f"ไม่มีสินค้า {pid} ในตาราง product")
+    if not db.one("SELECT rule_no FROM inv_action_rule WHERE rule_no = ?", (int(rule_no),)):
+        raise ValueError(f"ไม่มี action #{rule_no} ในตาราง inv_action_rule")
+    if month is None:
+        month = old["month_no"]
+    elif not db.one("SELECT month_no FROM calendar WHERE month_no = ?", (month,)):
+        raise ValueError("ไม่พบเดือนที่เลือกในปฏิทิน")
+    db.execute("UPDATE inv_action_log SET product_id = ?, month_no = ?, rule_no = ?, task_state = ?, owner_name = ?, note = ?, updated_at = ? "
+               "WHERE log_id = ?", (pid, month, int(rule_no), state, (owner or "").strip()[:60] or None,
+                                    (note or "").strip()[:300] or None, date.today().isoformat(), int(log_id)))
+    log("Inventory Class: แก้งาน", f"#{log_id} {old['product_id']}/{old['rule_no']}/{old['task_state']} -> {pid}/{rule_no}/{state}")
 
 
 def task_delete(db, log_id):
