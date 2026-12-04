@@ -14,6 +14,8 @@ from modules.settings import CFG, ROOT
 
 # ลำดับตาราง: ลูกก่อนแม่ (ใช้ตอนลบ/ล้าง) · กลับลำดับ = แม่ก่อนลูก (ใช้ตอนนำเข้า / backup / dump)
 TABLES_CHILD_FIRST = [
+    "calc_inv_class", "calc_inv_base", "calc_inv_month",
+    "inv_action_log", "inv_result", "inv_action_rule", "inv_kpi_target", "inv_stock_month", "inv_group_rule", "inv_setting",
     "calc_price_now", "calc_class", "calc_dcf", "calc_margin",
     "calc_fit", "calc_score", "calc_peer", "calc_base", "calc_life", "calc_month", "calc_param",
     "group_product_action", "overview_action_plan", "team_feedback", "promo_price", "product_cost",
@@ -226,3 +228,17 @@ def _add_mysql_functions(conn):
     conn.create_function("CEIL", 1, ceil_, deterministic=True)
     conn.create_function("FLOOR", 1, floor_, deterministic=True)
     conn.create_function("DATEDIFF", 2, datediff, deterministic=True)
+
+    # เมนู Inventory Class ใช้ 2 ฟังก์ชันนี้คิดอายุสินค้า (MySQL มีอยู่แล้ว)
+    def last_day(d):
+        if d is None:
+            return None
+        y, m = int(str(d)[:4]), int(str(d)[5:7])
+        nxt = date(y + (m == 12), m % 12 + 1, 1)
+        return date.fromordinal(nxt.toordinal() - 1).isoformat()
+
+    def concat(*a):
+        return None if any(x is None for x in a) else "".join(str(x) for x in a)
+
+    conn.create_function("LAST_DAY", 1, last_day, deterministic=True)
+    conn.create_function("CONCAT", -1, concat, deterministic=True)

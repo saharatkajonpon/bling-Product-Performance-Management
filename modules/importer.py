@@ -83,6 +83,10 @@ def import_folder(db, folder=None, replace=True):
 
     if replace and db.table_exists("product"):
         backup_tables(db)
+        # ตารางเมนู Inventory Class ที่อ้างถึงสินค้า/เดือน/หมวด ต้องล้างก่อน (ค่าตั้ง inv_setting เก็บไว้ · เปิดเมนูแล้วใส่ค่าเริ่มต้นกลับให้เอง)
+        for t in ["inv_action_log", "inv_result", "inv_stock_month", "inv_group_rule", "inv_action_rule", "inv_kpi_target"]:
+            if db.table_exists(t):
+                db.execute(f"DELETE FROM {t}")
         for t in ["product_action", "product_health", "repeat_order", "display_branch", "stock_now",
                   "stock_month", "sales_branch_month", "sales_month", "product",
                   "branch", "blf_class", "category", "calendar"]:
@@ -135,7 +139,7 @@ def import_folder(db, folder=None, replace=True):
 # ---------------- เก็บเฉพาะสินค้า 3 สถานะ (Boss สั่ง 30 พ.ย. 2569) ----------------
 # ACTIVE / Discontinued / Clearance เท่านั้น · JYSK, ORDER (สั่งผลิตตามออเดอร์) และสถานะอื่นไม่อยู่ในขอบเขตโปรเจกต์
 CORE_STATUSES = ("ACTIVE", "DISCONTINUED", "CLEARANCE")
-PRODUCT_CHILD_TABLES = ["group_product_action", "team_feedback", "promo_price", "product_cost", "product_action", "product_health",
+PRODUCT_CHILD_TABLES = ["inv_action_log", "inv_result", "inv_stock_month", "group_product_action", "team_feedback", "promo_price", "product_cost", "product_action", "product_health",
                         "repeat_order", "display_branch", "stock_now", "stock_month", "sales_branch_month",
                         "sales_month", "calc_class", "calc_dcf", "calc_price_now", "calc_margin", "calc_fit",
                         "calc_score", "calc_peer", "calc_base", "calc_life", "calc_month"]

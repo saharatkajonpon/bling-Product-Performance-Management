@@ -78,6 +78,11 @@ def main():
             insights.insight3(db)
             insights.insight4(db)
         print("✓ Insight 1-4 + ทดสอบย้อนหลัง รันได้")
+        from modules import inv_class as IC
+        r = IC.run(db)
+        ok_inv = r["products"] > 0 and all(isinstance(IC.insight(db, i), list) for i in range(1, 5)) and len(IC.kpi_board(db, IC.current_month(db))) == 4
+        print(f"{'✓' if ok_inv else '✗'} เมนู Inventory Class: จัด 3 ชั้น {r['products']} สินค้า + Insight IC-1..4 + KPI")
+        ok &= ok_inv
     except Exception as e:
         ok = False
         print(f"✗ ผิดพลาด: {e}")

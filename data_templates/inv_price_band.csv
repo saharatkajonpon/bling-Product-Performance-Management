@@ -1,0 +1,61 @@
+﻿mch2,mch1,split_price
+Bed,King-sized Bed,40000
+Bed,Queen-sized Bed,25000
+Bed,Twin-sized Bed,15000
+Chair,Barstool,8000
+Chair,Bench,20000
+Chair,Daybed,20000
+Chair,Dining Chair,9000
+Chair,Stool / Ottoman,10000
+Children Furniture,Children Dining Chair,
+Children Furniture,Children Stool & Children Ottoman,
+Children Furniture,Children Table,
+Decoration,Coat Rack,
+Decoration,Cushion,
+Decoration,Mattress,
+Decoration,Mirror,
+Decoration,Other,
+Decoration,Rug,
+Lounge Chair,Lounge Chair,16000
+Office Furniture,Office Chair,
+Office Furniture,Office Desk,
+Office Furniture,Storage,
+Outdoor Furniture,Barstool,8000
+Outdoor Furniture,Outdoor Bar Table,10000
+Outdoor Furniture,Outdoor Bench,1000
+Outdoor Furniture,Outdoor Chair,5000
+Outdoor Furniture,Outdoor Lounge Chair,5000
+Outdoor Furniture,Outdoor Table,10000
+Part,Bed Part,
+Part,Chair Part,
+Part,Recliner Part,
+Part,Sofa Part,
+Part,Storage Part,
+Part,Table Part,
+Part,Toolkit Part,
+Recliner,Recliner,20000
+Recliner,Recliner (Electric),30000
+Sofa,2 Seater Sofa,30000
+Sofa,3 Seater Sofa,40000
+Sofa,MTO Sofa,
+Sofa,Reclining Sofa,20000
+Sofa,Reclining Sofa (Electric),30000
+Sofa,Sectional Sofa Component,20000
+Sofa,Sectional Sofa Set,40000
+Sofa,Sofa Bed,40000
+Storage,Chest,
+Storage,MTO Storage,
+Storage,Shelves,40000
+Storage,Sideboard,40000
+Storage,Storage,
+Storage,TV Stand,30000
+Storage,Wardrobe,20000
+Table,Bar Table,10000
+Table,Coffee Table,20000
+Table,Console Table,20000
+Table,Desk,20000
+Table,Dining Table,25000
+Table,Nesting Table,15000
+Table,Nightstand,10000
+Table,Side Table,9000
+Table,Drink Trolley,

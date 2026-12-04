@@ -101,6 +101,9 @@ def export_dump(db, filename):
     plan_sql_path = path("sql", "02_overview_plan.sql")
     if os.path.exists(plan_sql_path):
         schema += "\n\n" + open(plan_sql_path, encoding="utf-8").read()
+    inv_sql_path = path("sql", "30_inv_schema.sql")          # ตารางเมนู Inventory Class
+    if os.path.exists(inv_sql_path):
+        schema += "\n\n" + open(inv_sql_path, encoding="utf-8").read()
     n = 0
     with open(out, "w", encoding="utf-8") as f:
         f.write("-- dump ฐานข้อมูลระบบวิเคราะห์สุขภาพสินค้า\n")

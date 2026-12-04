@@ -26,9 +26,10 @@ W, ROW, HEAD = 3.6, 0.27, 0.42
 
 def parse_schema():
     sql_parts = [open(path("sql", "01_schema.sql"), encoding="utf-8").read()]
-    p2 = path("sql", "02_overview_plan.sql")
-    if os.path.exists(p2):
-        sql_parts.append(open(p2, encoding="utf-8").read())
+    for extra in ("02_overview_plan.sql", "30_inv_schema.sql"):   # 30 = ตารางเมนู Inventory Class
+        p2 = path("sql", extra)
+        if os.path.exists(p2):
+            sql_parts.append(open(p2, encoding="utf-8").read())
     sql = "\n\n".join(sql_parts)
     tables = {}
     for m in re.finditer(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \((.*?)\n\);", sql, re.S):
@@ -59,14 +60,32 @@ def parse_schema():
     return tables
 
 
-def draw(out=None):
+# ER ของเมนู Inventory Class: ตาราง inv_* 7 ตาราง + ตารางแม่เดิม 3 ตาราง (product / category / calendar)
+INV_LAYOUT = {
+    "category": (0.2, 9.6), "blf_class": (0.2, 7.6), "inv_group_rule": (0.2, 5.7), "inv_setting": (0.2, 3.6), "repeat_order": (0.2, 1.35),
+    "product": (4.3, 9.6), "sales_month": (4.3, 6.35), "stock_month": (4.3, 3.35), "stock_now": (4.3, 1.6),
+    "calendar": (8.4, 9.6), "inv_result": (8.4, 7.65), "inv_stock_month": (8.4, 3.0), "product_cost": (8.4, 0.25),
+    "inv_kpi_target": (12.5, 9.6), "inv_action_rule": (12.5, 6.05), "inv_action_log": (12.5, 3.0),
+}
+INV_RESULT_KEEP = ["month_no", "product_id", "product_status", "class_code", "inv_status", "trim_qty", "stock_qty",
+                   "repeat_qty", "cover_month", "need_month", "excess_coi", "profit_restock", "rule_no"]
+
+
+def draw_inventory(out=None):
+    """ER Diagram ของเมนู Inventory Class (sql/30_inv_schema.sql)"""
+    return draw(out or path("output", "ER_inventory_class.png"), layout=INV_LAYOUT, size=(17, 12.6), ylim=(-1.6, 10.4),
+                title="15-6 Bling · Inventory Class DB (MySQL 8 · 16 tables) · PK = Primary Key · FK = Foreign Key · arrow: child -> parent")
+
+
+def draw(out=None, layout=None, size=(17, 14.8), ylim=(-4.6, 10.4), title=None):
     t = parse_schema()
-    fig, ax = plt.subplots(figsize=(17, 14.8))
+    layout = layout or LAYOUT
+    fig, ax = plt.subplots(figsize=size)
     ax.set_xlim(0, 16.3)
-    ax.set_ylim(-4.6, 10.4)
+    ax.set_ylim(*ylim)
     ax.axis("off")
     boxes = {}
-    for name, (x, y) in LAYOUT.items():
+    for name, (x, y) in layout.items():
         if name not in t:
             continue
         info = t[name]
@@ -76,6 +95,8 @@ def draw(out=None):
             keep = ["as_of_month_no", "product_id", "peer_level", "peer_name", "normal_qty", "cover_month",
                     "score_money", "score_total", "rank_money", "stars", "headline", "keep_selling"]
             cols = [c for c in cols if c[0] in keep] + [("... +%d" % (len(info["cols"]) - len(keep)), "")]
+        if name == "inv_result" and len(cols) > 14:
+            cols = [c for c in cols if c[0] in INV_RESULT_KEEP] + [("... +%d" % (len(info["cols"]) - len(INV_RESULT_KEEP)), "")]
         h = HEAD + ROW * len(cols) + 0.1
         boxes[name] = (x, y, h)
         ax.add_patch(FancyBboxPatch((x, y - h), W, h, boxstyle="round,pad=0.02",
@@ -108,8 +129,11 @@ def draw(out=None):
             ax.annotate("", xy=(ex, ey), xytext=(sx, sy),
                         arrowprops=dict(arrowstyle="-|>", color="#9a948a", lw=0.9,
                                         connectionstyle="arc3,rad=0", shrinkA=2, shrinkB=2, alpha=0.75))
-    ax.text(8.15, -4.3, f"Product Health DB (MySQL 8 · {len(boxes)} tables) · PK = Primary Key · FK = Foreign Key · arrow: child -> parent"
-            " · calc_* working tables not shown", fontsize=9, color="#9a948a", ha="center")
+    if title:
+        ax.text(8.15, ylim[0] + 0.15, title, fontsize=9, color="#9a948a", ha="center")
+    else:
+        ax.text(8.15, -4.3, f"Product Health DB (MySQL 8 · {len(boxes)} tables) · PK = Primary Key · FK = Foreign Key · arrow: child -> parent"
+                " · calc_* working tables not shown", fontsize=9, color="#9a948a", ha="center")
     out = out or path("output", "ER_diagram.png")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, dpi=150, bbox_inches="tight")

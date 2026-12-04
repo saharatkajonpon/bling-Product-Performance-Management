@@ -31,10 +31,69 @@ MENU = [
     ("7", "✏️  จัดการข้อมูล (เพิ่ม / ดู / แก้ / ลบ)"),
     ("8", "💾 สำรองข้อมูล / ส่งออก dump / ดู log"),
     ("9", "🛠️  ตั้งค่าระบบ (สร้างฐานข้อมูล · นำเข้า · ปิดชื่อข้อมูล · ER diagram)"),
+    ("C", "📦 Inventory Class: ของขาด / ของเกิน · 3 ชั้น → action · KPI · อัปโหลดสต็อก · งาน (CRUD)"),
     ("S", "🧭 สรุปคำตอบ 3 คำถามของกลุ่ม (ทุก insight บนหน้าเดียว)"),
     ("E", "🗂️  ดู ER diagram"),
     ("0", "ออก"),
 ]
+
+
+def menu_inventory(db):
+    """เมนู Inventory Class (คำนวณด้วย sql/32_inv_calc.sql · ตารางใน sql/30_inv_schema.sql)"""
+    from modules import inv_class as IC
+    from modules.ui import num
+    IC.ensure(db)
+    while True:
+        m = IC.current_month(db)
+        title(f"Inventory Class · หน้าร้านว่าขาด คลังว่าล้น · ผลเดือน {importer.no_to_ym(m) if m else '-'}")
+        print("  1. คำนวณ 3 ชั้นใหม่ (SQL)")
+        print("  2. ตาราง 3 ชั้น → action · คนทำ · คนอนุมัติ")
+        print("  3. KPI: ฐาน · เป้า · ตอนนี้ · เหตุผล")
+        print(f"  4. Insight IC-1 เงินจมอยู่ตรงไหน                 ({CFG['MEMBER_1']})")
+        print(f"  5. Insight IC-2 ของขาดเสียเงินเท่าไร เติมแล้วได้คืน ({CFG['MEMBER_2']})")
+        print(f"  6. Insight IC-3 มูลค่าสต็อกรายเดือน              ({CFG['MEMBER_3']})")
+        print("  7. นำเข้าสต็อกสิ้นเดือน (+ ของกำลังมา) จากไฟล์ CSV")
+        print("  8. งาน action: เพิ่ม / ดู / แก้สถานะ / ลบ")
+        print("  9. ส่งออกผลทั้งเดือนเป็น CSV")
+        print("  0. กลับ")
+        c = ask("เลือก")
+        if c == "0":
+            return
+        if c == "1":
+            r = IC.run(db)
+            print(f"  ✅ คำนวณ {r['products']:,} สินค้า เดือน {r['month']} · สต็อกจาก{'ไฟล์สิ้นเดือน' if r['stock_from_file'] else 'สต็อกวันนี้'}")
+        elif c == "2":
+            table(IC.matrix(db, m), [("inv_status", "สต็อก"), ("product_status", "สินค้า"), ("class_code", "Class"), ("rule_no", "#"),
+                                     ("action_th", "ต้องทำอะไร"), ("approver", "คนอนุมัติ"), ("sku", "ตัว"), ("excess_coi", "ของเกิน (บาท)")],
+                  {"excess_coi": lambda v: num(v, 0)})
+        elif c == "3":
+            table(IC.kpi_board(db, m), [("kpi_code", "KPI"), ("kpi_name", "วัดอะไร"), ("baseline_value", "ฐาน"), ("target_value", "เป้า"),
+                                        ("due_ym", "ภายใน"), ("current", "ตอนนี้"), ("ok", "ถึงเป้า")], {"current": lambda v: num(v, 2)})
+            for k in IC.kpi_board(db, m):
+                print(f"  {k['kpi_code']} ทำไม: {k['why_th']}")
+        elif c in ("4", "5", "6"):
+            rows = IC.insight(db, int(c) - 3)
+            if rows:
+                keys = list(rows[0].keys())
+                table(rows, [(k, k) for k in keys])
+        elif c == "7":
+            f = ask("ไฟล์สต็อก (เช่น data/raw_private/inventory/stock_2026-11.csv)")
+            rp = ask("ไฟล์ของกำลังมา (เว้นว่างได้)", "")
+            r = IC.load_stock(db, IC.read_csv(open(f, "rb").read()), IC.read_csv(open(rp, "rb").read()) if rp else None, save_copy=True)
+            print(f"  ✅ สต็อก {r['ym']}: {r['rows']:,} สินค้า · ของกำลังมา {r['repeat_qty']:,} ชิ้น · ข้าม {r['skipped']} รหัส")
+        elif c == "8":
+            table(IC.task_list(db), [("log_id", "#"), ("product_id", "รหัส"), ("rule_no", "action"), ("action_th", "ต้องทำอะไร"),
+                                     ("task_state", "สถานะ"), ("owner_name", "คนรับ"), ("inv_now", "สต็อกตอนนี้")])
+            a = ask("a = เพิ่ม · u = แก้สถานะ · d = ลบ · Enter = กลับ", "")
+            if a == "a":
+                IC.task_create(db, ask("รหัสสินค้า"), ask("คนรับงาน", ""), ask("หมายเหตุ", ""))
+            elif a == "u":
+                IC.task_update(db, int(ask("งาน #")), ask("สถานะ (" + " / ".join(IC.STATES) + ")"))
+            elif a == "d" and confirm("ลบงานนี้"):
+                IC.task_delete(db, int(ask("งาน #")))
+        elif c == "9":
+            print("  ✅ " + IC.export_csv(db, m))
+        pause()
 
 
 def menu_insights(db):
@@ -194,6 +253,8 @@ def main():
             elif c.upper() == "P":
                 present.run(db)
                 pause()
+            elif c.upper() == "C":
+                menu_inventory(db)
             elif c.upper() == "S":
                 present.summary(db)
                 pause()

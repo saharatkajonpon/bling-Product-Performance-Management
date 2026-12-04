@@ -649,6 +649,10 @@ def er_diagram():
     p = draw()
     _show('<p class="muted">ER Diagram แสดงโครงสร้างตามแบบของโปรเจกต์เฉพาะตารางหลัก</p>')
     display(Image(filename=p, width=1100))
+    from modules.er_diagram import draw_inventory
+    p2 = draw_inventory()
+    _show('<p class="muted">ER Diagram เมนู Inventory Class: ตาราง inv_* 7 ตาราง ต่อกับ product / category / calendar ด้วย FK</p>')
+    display(Image(filename=p2, width=1100))
 
 
 # สินค้าที่ "ต้องดูแล" = ACTIVE หรือ มีสต็อก / ตัวโชว์ / รีพีท (ตัดของที่ไม่มีอะไรให้ทำออกจากหน้าจอ)
@@ -1736,6 +1740,7 @@ body[data-notebook="notebooks"] .jp-NotebookPanel-toolbar{max-width:none !import
 .ppm-nav-task{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 3H4v14h12V3h-3 M7 2h6v3H7z M7 9l1.5 1.5L12 7 M7 14h6'/%3E%3C/svg%3E")}
 .ppm-nav-prod{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M10 2.8 17 6.6v7L10 17.4l-7-3.8v-7z M3 6.6l7 3.8 7-3.8 M10 10.4v7%22%2F%3E%3C%2Fsvg%3E")}
 .ppm-nav-promo{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M2.8 4.2v5.3l7.1 7.1 6.7-6.7-7.1-7.1H4.2a1.4 1.4 0 0 0-1.4 1.4z M6.2 6.2h.1%22%2F%3E%3C%2Fsvg%3E")}
+.ppm-nav-inv{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M3 7.5 10 4l7 3.5v8L10 19l-7-3.5z M3 7.5 10 11l7-3.5 M10 11v8%22%2F%3E%3C%2Fsvg%3E")}
 .ppm-nav-fb{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M3 4.5h14v9H9l-4 3v-3H3z M6.5 8h7 M6.5 10.5h4.5%22%2F%3E%3C%2Fsvg%3E")}
 .ppm-nav-ins{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22 viewBox%3D%220 0 20 20%22 fill%3D%22none%22 stroke%3D%22black%22 stroke-width%3D%221.5%22 stroke-linecap%3D%22round%22 stroke-linejoin%3D%22round%22%3E%3Cpath d%3D%22M3 4v13h14 M6 13l3-3 3 1 4-5 M13.5 6H16v2.5%22%2F%3E%3C%2Fsvg%3E")}
 .ppm-nav-guide{--ppm-nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='2.5' width='12' height='15' rx='2'/%3E%3Cpath d='M7 6h6M7 10h1m4 0h1m-6 4h1m4 0h1'/%3E%3C/svg%3E")}
@@ -2636,6 +2641,8 @@ R7_CSS = """<style>
 
 NAV = [  # key, ชื่อเมนู, หัวเรื่อง, คำอธิบาย, เจ้าของ (MEMBER_n)
     ("over", "ภาพรวม", "ภาพรวมสินค้า", "สินค้าแต่ละตัวอยู่กลุ่มไหน: ขายดี / ต้องจับตา / ขายน้อย / ของค้าง และควรทำอะไรต่อ", 3),
+    ("inv", "Inventory Class", "Inventory Class · หน้าร้านว่าขาด คลังว่าล้น",
+     "จัดสินค้าทุกตัว 3 ชั้น (สถานะสต็อก x สถานะสินค้า x Class) → action · คนทำ · คนอนุมัติ · KPI · อัปโหลดเดือนใหม่ · CRUD", 0),
     ("grp", "กลุ่มสินค้า", "กลุ่มสินค้า", "Insight ของกลุ่ม และแผนงานที่ต้องทำต่อ · บันทึกความเห็นและสถานะได้", 3),
     ("data", "ข้อมูล", "ข้อมูลของเรา", "ตรวจคุณภาพฐานข้อมูล · ตารางทั้งหมด · คีย์หลัก (PK) · ความสัมพันธ์ (FK) · ER Diagram", 1),
     ("ins", "Insight", "Insight", "7 คำถามธุรกิจ (SQL Analytics + สถิติเบื้องต้น) พร้อมแผนทำต่อเรียงลำดับ", 0),
@@ -4780,8 +4787,9 @@ def app(db=None):
     def do_er(_):
         try:
             out = _ER.draw(path("output", "15-6_Bling_database.png"))
-            _TL.log("ส่งออก ER Diagram", out)
-            _sys_notice(f"บันทึกรูป ER Diagram (18 ตาราง) แล้ว -> {out}")
+            out2 = _ER.draw_inventory(path("output", "15-6_Bling_database_inventory_class.png"))
+            _TL.log("ส่งออก ER Diagram", f"{out} + {out2}")
+            _sys_notice(f"บันทึกรูป ER Diagram (18 ตาราง) + ER เมนู Inventory Class (7 ตาราง) แล้ว -> {out} · {out2}")
             refresh_sys_page()
         except Exception as ex:  # noqa: BLE001
             _sys_notice(f"ส่งออก ER Diagram ไม่สำเร็จ: {ex}", "bad")
@@ -4870,6 +4878,11 @@ def app(db=None):
     ai_box = W.VBox([W.HBox([b_run_chk]), o_chk, o_ai])
     ai_box.add_class("code-k-ai-check")
     pages["ai"], render["ai"] = ai_box, lambda: _safe(o_ai, refresh_ai_page)
+    # เมนูใหม่ Inventory Class (modules/inv_page.py · SQL: sql/30-32_inv_*.sql)
+    from modules import inv_page as _INVP
+    o_inv = W.Output()
+    inv_root, inv_render = _INVP.page(_DB)
+    pages["inv"], render["inv"] = W.VBox([o_inv, inv_root]), lambda: _safe(o_inv, inv_render)
 
     # แถบเมนูซ้าย
     holder = W.VBox([])

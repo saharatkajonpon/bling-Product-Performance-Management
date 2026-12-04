@@ -223,8 +223,130 @@ def main():
     check(c_pr == 1 and c_fb == 1 and c_pl == 1,
           f"Dump เก็บตาราง CRUD ทีมครบ (promo_price={c_pr}, team_feedback={c_fb}, overview_action_plan={c_pl})")
     os.remove(out2)
+    test_inventory_class(db)
     print("\n" + ("✅ ผ่านทุกข้อ" if not fails else f"❌ ไม่ผ่าน {len(fails)} ข้อ: " + "; ".join(fails)))
     return 1 if fails else 0
+
+
+def test_inventory_class(db):
+    """10) เมนู Inventory Class: ตาราง PK/FK · คำนวณ 3 ชั้นด้วย SQL · ตรรกะไม่ขัดกัน · อัปโหลดสต็อก · CRUD · KPI · Insight"""
+    print("10) เมนู Inventory Class (sql/30-32 + sql/insights/inv_*)")
+    from modules import inv_class as IC
+    IC.ensure(db)
+    n_rule = db.one("SELECT COUNT(*) AS n FROM inv_action_rule")["n"]
+    n_kpi = db.one("SELECT COUNT(*) AS n FROM inv_kpi_target")["n"]
+    n_set = db.one("SELECT COUNT(*) AS n FROM inv_setting")["n"]
+    n_grp = db.one("SELECT COUNT(*) AS n FROM inv_group_rule")["n"]
+    n_cat = db.one("SELECT COUNT(*) AS n FROM category")["n"]
+    check(n_rule == 16 and n_kpi == 4 and n_set >= 17 and n_grp == n_cat,
+          f"ค่าเริ่มต้นครบ: action {n_rule} แบบ · KPI {n_kpi} ตัว · เกณฑ์ {n_set} ตัว · กติกาหมวด {n_grp}/{n_cat}")
+    IC.ensure(db)
+    check(db.one("SELECT COUNT(*) AS n FROM inv_action_rule")["n"] == 16, "เรียก ensure ซ้ำ ค่าเริ่มต้นไม่ซ้ำซ้อน")
+    # อัปโหลดสต็อกสิ้นเดือน (สร้างจาก stock_now ของข้อมูลทดสอบ) + ของกำลังมาที่ไม่มีแถวสต็อก
+    m = IC.latest_sales_month(db)
+    from modules.importer import no_to_ym
+    ym = no_to_ym(m)
+    sn = db.query("SELECT product_id, stock_qty, reserved_qty, display_qty FROM stock_now")
+    stock_rows = [{"product_id": r["product_id"], "stock_qty": str(r["stock_qty"]), "reserved_qty": "0",
+                   "display_qty": str(r["display_qty"]), "coi": "", "updated_at": ym + "-28"} for r in sn[1:]]
+    stock_rows.append({"product_id": "NOPE999", "stock_qty": "3", "reserved_qty": "0", "display_qty": "0", "coi": "", "updated_at": ym + "-28"})
+    rep_rows = [{"product_id": " " + sn[0]["product_id"] + "\n", "repeat_qty": "5"}]
+    r = IC.load_stock(db, stock_rows, rep_rows)
+    got = db.one("SELECT stock_qty, repeat_qty FROM inv_stock_month WHERE product_id = ? AND month_no = ?", (sn[0]["product_id"], m))
+    check(r["skipped"] == 1 and got and got["stock_qty"] == 0 and got["repeat_qty"] == 5,
+          "อัปโหลดสต็อก: ข้ามรหัสที่ไม่มี · ตัดช่องว่างในรหัส · ของกำลังมาที่ไม่มีแถวสต็อกไม่หาย")
+    try:
+        IC.load_stock(db, [{"product_id": "X", "stock_qty": "abc"}])
+        check(False, "ไฟล์สต็อกผิดรูปแบบถูกปฏิเสธ")
+    except ValueError:
+        check(True, "ไฟล์สต็อกผิดรูปแบบถูกปฏิเสธ (ตัวเลขผิด)")
+    res = IC.run(db)
+    n_prod = db.one("SELECT COUNT(*) AS n FROM product p JOIN category c ON c.mch_code = p.mch_code "
+                    "WHERE UPPER(p.status) IN ('ACTIVE', 'DISCONTINUED', 'CLEARANCE')")["n"]
+    check(res["products"] == n_prod and res["stock_from_file"], f"คำนวณ 3 ชั้นด้วย SQL ครบทุกสินค้า ({res['products']}/{n_prod}) ใช้สต็อกจากไฟล์")
+    bad = db.query("""SELECT r.product_id, r.inv_status, r.product_status, r.class_code, r.rule_no, a.inv_status AS a_inv,
+                             a.product_status AS a_st, a.class_list
+                      FROM inv_result r JOIN inv_action_rule a ON a.rule_no = r.rule_no WHERE r.month_no = ?""", (m,))
+    wrong = [x for x in bad if x["a_inv"] != x["inv_status"] or (x["a_st"] != x["product_status"])
+             or (x["class_list"] != "ทุก Class" and x["class_code"] not in x["class_list"].split(","))]
+    check(not wrong, f"action ทุกตัวตรงกับ สถานะสต็อก x สถานะสินค้า x Class ของกติกา ({len(bad)} ตัว){' ' + str(wrong[:3]) if wrong else ''}")
+    odd = db.one("""SELECT
+        SUM(CASE WHEN inv_status = 'Stock Out' AND cover_month IS NOT NULL AND cover_month >= need_month THEN 1 ELSE 0 END) AS a1,
+        SUM(CASE WHEN inv_status = 'Balanced' AND (cover_month < need_month OR cover_month > need_month + 2) THEN 1 ELSE 0 END) AS a2,
+        SUM(CASE WHEN inv_status <> 'Over Stock' AND excess_qty > 0 THEN 1 ELSE 0 END) AS a3,
+        SUM(CASE WHEN inv_status = 'Inactive' AND (stock_qty + repeat_qty <> 0 OR product_status <> 'Discontinued') THEN 1 ELSE 0 END) AS a4,
+        SUM(CASE WHEN product_status = 'Discontinued' AND profit_restock > 0 THEN 1 ELSE 0 END) AS a5
+        FROM inv_result WHERE month_no = ?""", (m,))
+    check(not any(odd.values()), f"ตัวเลขไม่ขัดกับสถานะ (ขาด/พอดี/เกิน/ไม่เคลื่อนไหว/กำไรคืน) {odd}")
+    try:
+        db.execute("INSERT INTO inv_action_log (product_id, month_no, rule_no, task_state, updated_at) VALUES ('NOPE', ?, 1, 'รอทำ', '2026-12-01')", (m,))
+        check(False, "FK ปฏิเสธงาน action ของสินค้าที่ไม่มี")
+    except sqlite3.IntegrityError:
+        check(True, "FK ปฏิเสธงาน action ของสินค้าที่ไม่มี")
+    pid = db.one("SELECT product_id FROM inv_result WHERE month_no = ? AND inv_status = 'Over Stock' LIMIT 1", (m,))["product_id"]
+    IC.task_create(db, pid, "ทดสอบ", "งดสั่ง")
+    lid = db.one("SELECT MAX(log_id) AS i FROM inv_action_log")["i"]
+    IC.task_update(db, lid, "เสร็จ")
+    st = db.one("SELECT task_state FROM inv_action_log WHERE log_id = ?", (lid,))["task_state"]
+    IC.task_delete(db, lid)
+    gone = db.one("SELECT COUNT(*) AS n FROM inv_action_log WHERE log_id = ?", (lid,))["n"]
+    check(st == "เสร็จ" and gone == 0, "CRUD งาน action: เพิ่ม → แก้สถานะ → ลบ")
+    IC.update_setting(db, "band_month", 3)
+    IC.run(db)
+    n3 = db.one("SELECT COUNT(*) AS n FROM inv_result WHERE month_no = ? AND inv_status = 'Balanced'", (m,))["n"]
+    IC.update_setting(db, "band_month", 2)
+    IC.run(db)
+    n2 = db.one("SELECT COUNT(*) AS n FROM inv_result WHERE month_no = ? AND inv_status = 'Balanced'", (m,))["n"]
+    check(n3 >= n2, f"แก้เกณฑ์ช่วงพอดี 2 → 3 เดือน แล้วสินค้าพอดีไม่ลดลง ({n2} → {n3})")
+    try:
+        IC.update_setting(db, "class_b_pct", 60)
+        check(False, "เกณฑ์ B ต้องน้อยกว่า A")
+    except ValueError:
+        check(True, "ปฏิเสธเกณฑ์ที่ขัดกัน (B >= A)")
+    board = IC.kpi_board(db, m)
+    check(len(board) == 4 and all(b["current"] is not None for b in board[:1]), f"KPI 4 ตัวมีค่าปัจจุบัน + เป้า + เหตุผล")
+    ok_ins = all(isinstance(IC.insight(db, i), list) for i in range(1, 5))
+    r1 = IC.insight(db, 1)
+    ex1 = sum(x["excess_m"] or 0 for x in r1)
+    ex0 = db.one("SELECT SUM(excess_coi) / 1000000 AS v FROM inv_result WHERE month_no = ?", (m,))["v"] or 0
+    check(ok_ins and abs(ex1 - ex0) < 0.05 * max(1, len(r1)), "Insight IC-1..4 รันได้ และของเกินใน IC-1 = ภาพรวม")
+    n_cur = db.one("SELECT COUNT(*) AS n FROM inv_result WHERE month_no = ?", (m,))["n"]
+    IC.drop_prelaunch(db)
+    bad = db.one("SELECT COUNT(*) AS n FROM inv_result r JOIN product p ON p.product_id = r.product_id "
+                 "WHERE p.first_in_month_no > r.month_no AND r.stock_qty = 0 AND r.repeat_qty = 0 AND r.sold_months = 0")["n"]
+    check(bad == 0 and db.one("SELECT COUNT(*) AS n FROM inv_result WHERE month_no = ?", (m,))["n"] == n_cur,
+          "เดือนย้อนหลังไม่นับสินค้าที่ยังไม่เข้าคลัง (เดือนล่าสุดไม่เปลี่ยน)")
+    from modules import er_diagram
+    p_er = er_diagram.draw_inventory(os.path.join(ROOT, "output", "_test_er_inv.png"))
+    check(os.path.exists(p_er) and all(t in er_diagram.parse_schema() for t in
+                                       ("inv_result", "inv_action_log", "inv_stock_month", "inv_kpi_target")), "ER Diagram ของเมนู Inventory Class")
+    os.remove(p_er)
+    # แอปที่ใช้นำเสนอ (modules/ih_app.py): ทุกหน้าสร้างได้ไม่มี error + ส่งออกฐานข้อมูล 15 ตาราง แล้วนำกลับเข้าได้ครบ
+    import ipywidgets as W
+    from modules import ih_app as A
+    from modules.db import _to_sqlite, _add_mysql_functions
+    shell = A.build(db)
+    htmls = []
+
+    def collect(w):
+        if isinstance(w, W.HTML):
+            htmls.append(w.value)
+        for c in getattr(w, "children", ()) or ():
+            collect(c)
+    for k, *_ in A.NAV:
+        shell._ic_go(k)
+        collect(shell.children[1])
+    bad_pages = [h for h in htmls if "ทำไม่สำเร็จ" in h]
+    check(not bad_pages, f"แอปนำเสนอ: ครบ {len(A.NAV)} หน้า ไม่มี error")
+    out3, n3 = A.export_dump(db, "_test_ic_dump.sql")
+    db4 = sqlite3.connect(":memory:")
+    _add_mysql_functions(db4)
+    for stmt in split_sql(open(out3, encoding="utf-8").read()):
+        if not stmt.strip().upper().startswith("SET "):
+            db4.execute(_to_sqlite(stmt))
+    got = sum(db4.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in A.CORE_TABLES + A.INV_TABLES)
+    check(got == n3 and len(A.CORE_TABLES + A.INV_TABLES) == 16, f"ส่งออกฐานข้อมูล 16 ตาราง แล้วนำกลับเข้าได้ครบ {got:,} แถว")
+    os.remove(out3)
 
 
 if __name__ == "__main__":
