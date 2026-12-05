@@ -19,7 +19,9 @@ from modules import inv_class as IC  # noqa: E402
 from modules.importer import no_to_ym  # noqa: E402
 from modules.textlog import log  # noqa: E402
 
-DUMP = path("15-6_Bling_inventory_class.sql")
+# ไฟล์ฐานข้อมูลที่ส่งอาจารย์ชื่อ 15-6_Bling_database.sql (ชื่อเดิม 15-6_Bling_inventory_class.sql ก็ใช้ได้)
+DUMP = next((p for p in (path("15-6_Bling_database.sql"), path("15-6_Bling_inventory_class.sql")) if os.path.exists(p)),
+            path("15-6_Bling_database.sql"))
 
 
 def load_dump():

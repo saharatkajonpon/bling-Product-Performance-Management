@@ -355,6 +355,8 @@ APP_CSS = """
 .ih-shell .ic-wmbox .ic-btn{align-self:flex-end;margin-top:6px !important}
 .ppm-shell.code-on .ic-modal,.ppm-shell.code-on .ic-wmodal,.ppm-shell.code-on .ih-card.ic-max{right:min(500px,40vw) !important}
 .ih-shell .ppm-code-btn{margin-right:8px}
+.ih-shell .ic-cmp td.ic-big{font-size:19px;font-variant-numeric:tabular-nums}
+.ih-shell .ic-cmp th{white-space:normal}
 .ih-shell .ih-navb.jupyter-button.ih-nb{position:relative;overflow:visible !important}
 .ih-shell .ih-navb.jupyter-button.ih-nb::after{position:absolute;right:8px;top:50%;transform:translateY(-50%);min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:999px;background:#ff1f1f;color:#fff;font:700 11.5px/20px Tahoma,sans-serif;text-align:center;box-shadow:0 0 0 2px var(--nav),0 2px 8px rgba(255,31,31,.55);animation:icpop .35s cubic-bezier(.2,1.6,.4,1)}
 .ih-shell.ih-navmin .ih-navb.jupyter-button.ih-nb::after,.ih-shell.code-on .ih-navb.jupyter-button.ih-nb::after{right:-4px;top:-4px;transform:none}
@@ -1430,7 +1432,7 @@ def build(db):
     renders["home"] = lambda: safe(h_home, r_home)
 
     # ============================================================ หน้า: ข้อมูล & ER
-    h_data, m_data = W.HTML(), W.HTML()
+    h_er, h_data, m_data = W.HTML(), W.HTML(), W.HTML()
     b_er, b_dump, b_csv = btn("บันทึกรูป ER (PNG)"), btn("ส่งออกฐานข้อมูล .sql (16 ตาราง)", "ic-pri"), btn("สำรองทุกตารางเป็น CSV")
 
     def r_data():
@@ -1446,11 +1448,12 @@ def build(db):
         p = draw_inventory(path("output", "15-6_Bling_ER.png"))
         img = base64.b64encode(open(p, "rb").read()).decode()
         big = [r for r in rows if (r["n"] or 0) >= 30]
-        h_data.value = wrap(
+        h_er.value = wrap(
             finding(f"ฐานข้อมูลมี <b>{len(rows)} ตาราง</b> ทุกตารางมี Primary Key มี Foreign Key {sum(r['nfk'] for r in rows)} เส้น "
                     f"และมี {len(big)} ตารางที่มีข้อมูลตั้งแต่ 30 แถวขึ้นไป ทั้งหมดเป็นข้อมูลจริงของบริษัท (ทุนแปลงตัวเลขแล้ว)")
-            + card("ER Diagram", f'<img class="ic-er-img" src="data:image/png;base64,{img}" style="width:100%;border-radius:6px">')
-            + card("ตารางทั้งหมด คีย์ และจำนวนแถว (นับสดจากฐานข้อมูล)",
+            + card("ER Diagram", f'<img class="ic-er-img" src="data:image/png;base64,{img}" style="width:100%;border-radius:6px">'))
+        h_data.value = wrap(
+            card("ตารางทั้งหมด คีย์ และจำนวนแถว (นับสดจากฐานข้อมูล)",
                    table(rows, [("t", "ตาราง", lambda v: f'<span class="ih-num">{e(v)}</span>'), ("th", "เก็บอะไร"), ("kind", "ประเภท"),
                                 ("pk", "Primary Key"), ("fk", "Foreign Key"), ("n", "แถว", n)], right=("n",)))
             + sql_file("sql/30_inv_schema.sql", "SQL สร้างตารางใหม่ 7 ตาราง (CREATE TABLE พร้อม PK และ FK)")
@@ -1473,7 +1476,6 @@ def build(db):
     b_er.on_click(do_er)
     b_dump.on_click(do_dump)
     b_csv.on_click(do_csv)
-    pages["data"], renders["data"] = W.VBox([h_data, form([b_er, b_dump, b_csv]), m_data]), (lambda: safe(h_data, r_data))
 
     # ============================================================ หน้า: คำนวณด้วย SQL ทีละขั้น
     h_sql = W.HTML()
@@ -1547,10 +1549,191 @@ def build(db):
     b_run.on_click(run_sql)
     pages["sql"], renders["sql"] = W.VBox([form([b_run]), h_sql]), (lambda: safe(h_sql, r_sql))
 
+    # ---- 1A: ทำไมดูแค่สต็อกไม่พอ? เทียบกลุ่ม SKU ที่ของเหลือเท่ากัน + ค่อยๆ เปิดทีละ Step (0 → 1 → 2 → 3) ----
+    h_cmp = W.HTML()
+    c_grp = W.Dropdown(options=[("คงเหลือ 14 ชิ้นเท่ากัน (แนะนำ)", "14"),
+                                ("คงเหลือ 10–20 ชิ้น", "10-20"),
+                                ("คู่เดิม 2 ตัว (L031101 vs L033010)", "pair")],
+                       value="14", description="กลุ่มข้อมูล", layout=W.Layout(width="270px"))
+    c_m = W.Dropdown(options=[], description="เดือน", layout=W.Layout(width="165px"))
+    c_view = W.ToggleButtons(options=[("ตัวแทนครบทุกกลุ่ม", "sample"), ("ดูทั้งหมด", "all")], value="sample")
+    c_view.add_class("ic-seg")
+    c_step = W.ToggleButtons(options=[("0. ข้อมูลดิบ", 0), ("1. +Step 1 สต็อก", 1),
+                                      ("2. +Step 2 สินค้า", 2), ("3. +Step 3 Class → Action", 3)], value=0)
+    c_step.add_class("ic-seg")
+    c_next = btn("ขั้นถัดไป →", "ic-pri")
+
+    CMP_BASE_SQL = ("SELECT r.product_id, p.product_name, r.stock_qty, r.repeat_qty, r.trim_qty, r.cover_month,\n"
+                    "       r.inv_status, r.product_status, r.class_code, r.rule_no, a.action_th, a.owner_team\n"
+                    "FROM inv_result r JOIN product p ON p.product_id = r.product_id\n"
+                    "JOIN inv_action_rule a ON a.rule_no = r.rule_no\n")
+
+    def _pick_diverse(rows, limit=8):
+        """คัดตัวแทนให้ครบทุกสถานะ/action (ดึง L031101 กับ L033010 ขึ้นมาก่อนถ้ามี เพื่อต่อเข้าเดโม CRUD)"""
+        if len(rows) <= limit:
+            return rows
+        by_id = {r["product_id"]: r for r in rows}
+        picked, seen_ids, seen_keys = [], set(), set()
+        for pid in ("L031101", "L033010"):
+            if pid in by_id:
+                r = by_id[pid]
+                picked.append(r)
+                seen_ids.add(pid)
+                seen_keys.add((r["inv_status"], r["product_status"], r["rule_no"]))
+        for r in rows:
+            if len(picked) >= limit:
+                break
+            k = (r["inv_status"], r["product_status"], r["rule_no"])
+            if r["product_id"] not in seen_ids and k not in seen_keys:
+                picked.append(r)
+                seen_ids.add(r["product_id"])
+                seen_keys.add(k)
+        for r in rows:
+            if len(picked) >= limit:
+                break
+            if r["product_id"] not in seen_ids:
+                picked.append(r)
+                seen_ids.add(r["product_id"])
+        return sorted(picked, key=lambda r: (999999 if r["cover_month"] is None else float(r["cover_month"]), r["product_id"]))
+
+    def r_cmp():
+        months = IC.result_months(db)
+        if [v for _, v in c_m.options] != list(reversed(months)):
+            c_m.options = [(no_to_ym(x), x) for x in reversed(months)]
+            c_m.value = IC.current_month(db) if IC.current_month(db) in months else months[-1]
+        m_val, mode_g, stp = c_m.value, c_grp.value, int(c_step.value)
+        fallback_note = ""
+        if mode_g == "14":
+            sql_q = CMP_BASE_SQL + "WHERE r.month_no = ? AND r.stock_qty = 14 AND r.repeat_qty = 0\nORDER BY (r.cover_month IS NULL), r.cover_month, r.product_id"
+            all_rows = db.query(sql_q, (m_val,))
+            sql_shown = sql_q + f";\n-- ค่า: ({m_val},)"
+            grp_desc = "คงเหลือ 14 ชิ้นเท่ากัน (ไม่มีของกำลังมา)"
+            if len(all_rows) < 3:
+                # ฐานทดสอบขนาดเล็กหรือเดือนอื่นที่ไม่มี 14 ชิ้นพอ: หาจำนวนคงเหลือที่มีหลายสถานะมากที่สุดอัตโนมัติ
+                best = db.one("SELECT stock_qty, COUNT(*) AS n, COUNT(DISTINCT inv_status) AS ns FROM inv_result "
+                              "WHERE month_no = ? AND stock_qty > 0 AND repeat_qty = 0 GROUP BY stock_qty "
+                              "ORDER BY ns DESC, n DESC LIMIT 1", (m_val,))
+                if best and best["n"] >= 2:
+                    sq = int(best["stock_qty"])
+                    sql_q = CMP_BASE_SQL + "WHERE r.month_no = ? AND r.stock_qty = ? AND r.repeat_qty = 0\nORDER BY (r.cover_month IS NULL), r.cover_month, r.product_id"
+                    all_rows = db.query(sql_q, (m_val, sq))
+                    sql_shown = sql_q + f";\n-- ค่า: ({m_val}, {sq})"
+                    grp_desc = f"คงเหลือ {sq} ชิ้นเท่ากัน (ไม่มีของกำลังมา)"
+                    fallback_note = f"เดือนนี้มีสินค้าเหลือ 14 ชิ้นไม่ถึง 3 ตัว ระบบจึงเลือกกลุ่มที่เหลือ {sq} ชิ้นเท่ากันแทน · "
+                else:
+                    sql_q = CMP_BASE_SQL + "WHERE r.month_no = ? AND r.stock_qty > 0\nORDER BY (r.cover_month IS NULL), r.cover_month, r.product_id LIMIT 30"
+                    all_rows = db.query(sql_q, (m_val,))
+                    sql_shown = sql_q + f";\n-- ค่า: ({m_val},)"
+                    grp_desc = "สินค้าที่มีสต็อกในคลัง"
+        elif mode_g == "10-20":
+            sql_q = CMP_BASE_SQL + "WHERE r.month_no = ? AND r.stock_qty BETWEEN 10 AND 20\nORDER BY (r.cover_month IS NULL), r.cover_month, r.product_id"
+            all_rows = db.query(sql_q, (m_val,))
+            sql_shown = sql_q + f";\n-- ค่า: ({m_val},)"
+            grp_desc = "คงเหลือ 10–20 ชิ้น"
+        else:
+            sql_q = CMP_BASE_SQL + "WHERE r.month_no = ? AND r.product_id IN ('L031101', 'L033010')\nORDER BY (r.cover_month IS NULL), r.cover_month"
+            all_rows = db.query(sql_q, (m_val,))
+            sql_shown = sql_q + f";\n-- ค่า: ({m_val},)"
+            grp_desc = "คู่เดิม 2 ตัว (L031101 vs L033010)"
+
+        rows = _pick_diverse(all_rows, 8) if (c_view.value == "sample" and mode_g != "pair") else all_rows[:50]
+        n_all = len(all_rows)
+        n_act = len({r["rule_no"] for r in all_rows})
+        covs = [float(r["cover_month"]) for r in all_rows if r["cover_month"] is not None]
+        cov_range = f"{min(covs):,.1f} – {max(covs):,.1f} เดือน" if covs else "-"
+        c_next.description = "กลับไปข้อมูลดิบ ↺" if stp >= 3 else f"เปิด Step {stp + 1} →"
+
+        # ประโยคส่งไม้ต่อเปลี่ยนตามขั้นที่กดเปิด
+        if stp == 0:
+            take = (f"<b>จังหวะ 0 (ข้อมูลดิบ):</b> ทั้ง {n(n_all)} SKU มีของเหลือในคลังระดับเดียวกัน ({grp_desc}) "
+                    f"ถ้าดูแค่จำนวนคงเหลือ เรา<b>ไม่รู้เลยว่าต้องจัดการแต่ละตัวยังไง</b> → กด <b>เปิด Step 1 →</b>")
+        elif stp == 1:
+            take = (f"<b>+ Step 1 (สต็อก):</b> พอหารด้วยยอดขายจริง กลุ่มเดียวกันนี้พอขายต่างกันตั้งแต่ <b>{cov_range}</b> "
+                    f"(มีทั้งของขาด พอดี และของเกิน) แต่รู้แค่นี้ยังสั่งงานไม่ได้ ต้องรู้ก่อนว่า<b>ยังขายอยู่ไหม</b> → กด <b>เปิด Step 2 →</b>")
+        elif stp == 2:
+            take = ("<b>+ Step 2 (สถานะสินค้า):</b> แยกได้แล้วว่าตัวไหน <b>ACTIVE</b> (ยังขาย) และตัวไหน <b>DISCONTINUED</b> (เลิกขาย) "
+                    "แต่ของขาด/ของเกินหลายตัวควรทำตัวไหนก่อน? ต้องดู <b>Class</b> → กด <b>เปิด Step 3 →</b>")
+        else:
+            take = (f"<b>+ Step 3 (Class → Action):</b> ครบ 3 Step แล้ว {n(n_all)} ตัวที่สต็อกใกล้กันนี้ แตกเป็นถึง <b>{n_act} วิธีจัดการ</b> "
+                    f"ที่ระบุคนทำได้ชัด — คลิกแถวใดก็ได้เพื่อดูรายละเอียด (เช่น L031101) หรือไปหน้า <b>ภาพรวม</b> เพื่อดูภาพทั้งคลัง 5 กลุ่ม")
+
+        ths = ["<th>รหัสสินค้า</th>", '<th class="r">คงเหลือ (ตัว)</th>']
+        if stp >= 1:
+            ths += ['<th class="r">ขายปกติ/เดือน</th>', '<th class="r">พอขายอีก (เดือน)</th>', "<th>Step 1 สต็อก</th>"]
+        if stp >= 2:
+            ths += ["<th>Step 2 สินค้า</th>"]
+        if stp >= 3:
+            ths += ["<th>Step 3 Class</th>", "<th>Action ที่ต้องทำ</th>"]
+
+        body = ""
+        for r in rows:
+            cv = "ไม่มียอดขาย" if r["cover_month"] is None else n(r["cover_month"], 1)
+            tds = [
+                f'<td><b class="ih-num">{e(r["product_id"])}</b><div class="ic-muted" style="font-size:11.5px">{e((r["product_name"] or "")[:36])}</div></td>',
+                f'<td class="r ic-big"><b>{n(r["stock_qty"])}</b></td>',
+            ]
+            if stp >= 1:
+                tds += [f'<td class="r ic-big">{n(r["trim_qty"], 1)}</td>', f'<td class="r ic-big"><b>{cv}</b></td>', f'<td>{chip(r["inv_status"])}</td>']
+            if stp >= 2:
+                st_cls = "good" if r["product_status"] == "ACTIVE" else "muted"
+                tds += [f'<td><span class="ih-chip {st_cls}">{e(r["product_status"])}</span></td>']
+            if stp >= 3:
+                tds += [f'<td>{cls(r["class_code"])}</td>', f'<td><b>#{r["rule_no"]}</b> {e(r["action_th"])}</td>']
+            body += f'<tr {click("p:" + r["product_id"])}>{"".join(tds)}</tr>'
+
+        tbl = (f'<div class="ic-scroll"><table class="ih-table ic-click ic-cmp"><thead><tr>{"".join(ths)}</tr></thead>'
+               f'<tbody>{body}</tbody></table></div>')
+        shown_note = (f"แสดงตัวแทน {len(rows)} ตัวครบทุกกลุ่ม จากทั้งหมด {n(n_all)} SKU" if len(rows) < n_all
+                      else f"แสดงครบทั้ง {n(len(rows))} SKU")
+        h_cmp.value = wrap(card(f"ทำไมดูแค่สต็อกไม่พอ? · {grp_desc} · เดือน {no_to_ym(m_val)}",
+                                f'<div class="ic-take"><span class="tg">ขั้นที่ {stp}/3</span>{take}</div>'
+                                + (tbl if rows else '<div class="ic-muted">ไม่มีสินค้าในเงื่อนไขนี้</div>')
+                                + f'<div class="ic-muted" style="margin-top:8px">{e(fallback_note)}{shown_note} · กดแถวเพื่อเปิดรายละเอียดสินค้า</div>'
+                                + code_box("SQL ที่รันจริง (ดึงกลุ่ม SKU ที่สต็อกเท่ากันจาก inv_result)", sql_shown),
+                                "เริ่มจากข้อมูลดิบ (0) แล้วกดไล่เปิดทีละ Step เพื่อให้เห็นว่าทำไมต้องจัด 3 Step ก่อนสั่งงาน",
+                                code="data-cmp"))
+
+    def cmp_next(_):
+        c_step.value = 0 if int(c_step.value) >= 3 else int(c_step.value) + 1
+    c_next.on_click(cmp_next)
+    for _w in (c_grp, c_m, c_view, c_step):
+        _w.observe(lambda ch: safe(h_cmp, r_cmp), names="value")
+
+    def sec(t):
+        return W.HTML(value=wrap(f'<div class="ic-sec"><span class="ic-secp">{e(t)}</span></div>'))
+    f_run = form([b_run])
+    f_cmp = W.VBox([form([c_grp, c_m, c_view]), form([c_step, c_next])])
+    f_run.add_class("code-k-page-sql")
+    h_sql.add_class("code-k-page-sql")
+    f_cmp.add_class("code-k-data-cmp")
+    pages["data"] = W.VBox([h_er, sec("รัน SQL ผ่าน Python: ขายได้อีกกี่เดือน"), f_run, h_sql,
+                            sec("ทำไมดูแค่สต็อกไม่พอ? (เทียบกลุ่ม SKU ที่ของเหลือเท่ากัน)"), f_cmp, h_cmp,
+                            sec("ตารางทั้งหมด และไฟล์ SQL"), h_data, form([b_er, b_dump, b_csv]), m_data])
+    renders["data"] = lambda: (safe(h_data, r_data), safe(h_sql, r_sql), safe(h_cmp, r_cmp))
+
     # ============================================================ หน้า: Insight
     ins_tabs = W.ToggleButtons(options=[("IC-1 เงินจมตรงไหน", 1), ("IC-2 ของขาดเสียกำไร", 2), ("IC-3 สต็อกรายเดือน", 3),
                                         ("IC-4 กลุ่มเทียบเล็กไป", 4)], value=1)
     h_ins = W.HTML()
+
+    def refill_top(m, k=5):
+        """ตัวขายดี (A) ที่ของขาด เรียงตามกำไรที่เสียต่อเดือน · กดแถวเพื่อเปิดสินค้าแล้วบันทึกงาน"""
+        rs = db.query("SELECT r.product_id, p.product_name, r.stock_qty, r.repeat_qty, r.trim_qty, r.cover_month, r.need_month, r.profit_restock "
+                      "FROM inv_result r JOIN product p ON p.product_id = r.product_id WHERE r.month_no = ? AND r.product_status = 'ACTIVE' "
+                      "AND r.inv_status = 'Stock Out' AND r.class_code = 'A' AND r.profit_restock > 0 "
+                      "ORDER BY r.profit_restock DESC LIMIT " + str(int(k)), (m,))
+        if not rs:
+            return ""
+        body = "".join(f'<tr {click("p:" + r["product_id"])}><td>{i}</td><td><b class="ih-num">{e(r["product_id"])}</b></td>'
+                       f'<td>{e((r["product_name"] or "")[:34])}</td><td class="r">{n(r["stock_qty"])}</td>'
+                       f'<td class="r">{n(r["repeat_qty"]) if r["repeat_qty"] else "-"}</td><td class="r">{n(r["trim_qty"], 1)}</td>'
+                       f'<td class="r">{"-" if r["cover_month"] is None else n(r["cover_month"], 1)}</td><td class="r">{n(r["need_month"], 1)}</td>'
+                       f'<td class="r"><b>฿{n(r["profit_restock"])}</b></td></tr>' for i, r in enumerate(rs, 1))
+        return ('<div class="ic-h4" style="margin:14px 0 6px;font-weight:600">ควรเติมก่อน: ตัวขายดี (A) ที่ของขาด เรียงตามกำไรที่เสียต่อเดือน '
+                '<span class="ic-muted" style="font-weight:400">· กดแถวเพื่อเปิดสินค้าและบันทึกงาน</span></div>'
+                '<div class="ic-scroll"><table class="ih-table ic-click"><thead><tr><th>#</th><th>รหัส</th><th>ชื่อ</th><th class="r">คงเหลือ</th>'
+                '<th class="r">กำลังมา</th><th class="r">ขายปกติ/เดือน</th><th class="r">พอขายอีก (เดือน)</th><th class="r">ต้องมีอย่างน้อย (เดือน)</th>'
+                '<th class="r">กำไรที่เสีย/เดือน</th></tr></thead><tbody>' + body + '</tbody></table></div>')
 
     def r_ins():
         no = ins_tabs.value
@@ -1593,6 +1776,7 @@ def build(db):
                                    "short_avg", "normal_qty_avg"))
                     + '<div class="ic-muted" style="margin-top:8px">สูตร: กำไรที่เสียไปแล้ว = (เวลารอของ − ขายได้อีกกี่เดือน) × ขายปกติ × (ราคาขายจริง − ทุน) '
                       'และ กำไรที่เสียต่อเดือน = ขายปกติ × (ราคาขายจริง − ทุน)</div>'
+                    + refill_top(m)
                     + plan(["จัดซื้อ: สั่งเติม A (#1) ทันที โดยเรียงตามกำไรที่เสียต่อเดือน ไม่ใช่ตามจำนวนชิ้น → อนุมัติ: หัวหน้าจัดซื้อ",
                             "ทีมสินค้า: สินค้าใหม่ (#4) ดูยอดช่วงเปิดตัวเทียบกับกลุ่ม ถ้าขายได้ระดับ A หรือ B ให้สั่งรอบสอง → อนุมัติ: ผู้จัดการหมวดสินค้า",
                             "Class C และ Dead ที่ของขาด (#3) ไม่ต้องเติม ขายแบบสั่งตามออเดอร์ เพื่อไม่ให้เงินจมเพิ่ม",
@@ -1863,7 +2047,7 @@ def build(db):
                              e_owner.value, e_note.value, month=e_month.value),
         f"แก้ไขงาน #{selected['edit']} แล้ว", "edit"))
     d_btn.on_click(lambda _: crud_do(lambda: IC.task_delete(db, selected["del"]),
-                                    f"ลบงาน #{selected['del']} แล้ว (สำรองไว้แล้ว)", "del"))
+                                    f"ลบงาน #{selected['del']} แล้ว · สำรองแถวที่ลบไว้ในไฟล์ backup/deleted_rows.txt", "del"))
     t_filter.observe(lambda ch: safe(h_crud, r_crud), names="value")
     pages["crud"] = W.VBox([m_crud, form([t_filter]), h_crud, mo_add, mo_edit, mo_del])
     renders["crud"] = lambda: safe(h_crud, r_crud)
@@ -2342,6 +2526,8 @@ def build(db):
         ("page-up", "อัปโหลดข้อมูล: นำเข้าไฟล์ + คำนวณใหม่",
          [r_up, do_upload, do_calc, IC.load_products, IC.load_stock, IC.load_orders, IC.run], [S32]),
         ("page-data", "ตารางข้อมูล + ER Diagram + ส่งออก", [r_data, export_dump], [S30]),
+        ("page-sql", "รัน SQL ผ่าน Python: คำนวณทีละขั้น A → D", [r_sql, run_sql, IC.run], [S32]),
+        ("data-cmp", "เทียบกลุ่ม SKU สต็อกเท่ากัน: ไล่เปิดทีละ Step 0 → 3", [r_cmp, _pick_diverse], [S32]),
         ("page-ins", "ผลวิเคราะห์ (Insight)", [r_ins, IC.insight],
          [INS + "inv_i1_money_stuck.sql", INS + "inv_i2_stockout_money.sql", INS + "inv_i3_stock_month.sql"]),
         ("page-kpi", "KPI ติดตามผล", [r_kpi, IC.kpi_board], [INS + "inv_i4_kpi_track.sql"]),
