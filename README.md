@@ -1,5 +1,9 @@
 # Product Performance Management (PPM) · กลุ่ม Bling ✨ · Python + MySQL
 
+> **📦 ส่งงาน DADS4002 (กลุ่ม 15-6 Bling · Inventory Class): ดูที่โฟลเดอร์ [`submission/`](submission/)**
+> มีครบ 5 ไฟล์: `15-6_Bling_python.zip` (โค้ด + วิธีใช้) · `15-6_Bling_database.sql` · `15-6_Bling_database.png` (ER Diagram) · `15-6_Bling_responsibility.pdf` · `15-6_Bling_AI.pdf`
+> โปรแกรมหลักของงานนี้คือ `inventory_main.py` และแอป Jupyter `15-6_Bling_InventoryClass.ipynb` · ส่วนที่เหลือด้านล่างเป็นงานพัฒนาเดิม (Product Performance Management)
+
 **สมาชิกกลุ่มเริ่มที่ [เริ่มตรงนี้](START_HERE.md)** เพื่อดูสรุปโครงการ ผลที่ตรวจแล้ว วิธีเปิดโปรแกรม และงานที่แต่ละคนต้องเตรียมก่อนพรีเซนต์
 
 
