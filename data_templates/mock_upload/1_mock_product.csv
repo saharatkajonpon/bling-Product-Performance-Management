@@ -1,0 +1,6 @@
+﻿product_id,product_name,mch_code,status,price,lead_time_month,blf_class,first_in
+L990001,MOCK โซฟา 3 ที่นั่ง ผ้า สีเทา,M006,ACTIVE,25900,2.5,N,2026-05
+L990002,MOCK โซฟา 2 ที่นั่ง หนัง สีน้ำตาล,M004,ACTIVE,32900,3,N,2026-05
+L990003,MOCK โซฟา 2 ที่นั่ง ผ้า สีครีม,M002,ACTIVE,15900,2,N,2026-06
+L990004,MOCK โซฟา 3 ที่นั่ง หนัง สีดำ,M008,ACTIVE,45900,3,N,2026-06
+L990005,MOCK โซฟา 3 ที่นั่ง PU สีขาว,M009,ACTIVE,18900,2,N,2026-07

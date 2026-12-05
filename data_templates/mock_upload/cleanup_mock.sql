@@ -1,0 +1,23 @@
+-- ลบข้อมูลสมมติ (รหัส L99xxxx) ออกจากฐาน หลังเดโมเสร็จ · รันใน Workbench ทีละบรรทัดหรือทั้งไฟล์
+USE product_health_real;
+SET SQL_SAFE_UPDATES = 0;
+DELETE FROM inv_action_log WHERE product_id LIKE 'L99%';
+DELETE FROM inv_result WHERE product_id LIKE 'L99%';
+DELETE FROM inv_stock_month WHERE product_id LIKE 'L99%';
+DELETE FROM calc_inv_class WHERE product_id LIKE 'L99%';
+DELETE FROM calc_inv_base WHERE product_id LIKE 'L99%';
+DELETE FROM calc_inv_month WHERE product_id LIKE 'L99%';
+DELETE FROM group_product_action WHERE product_id LIKE 'L99%';
+DELETE FROM product_action WHERE product_id LIKE 'L99%';
+DELETE FROM product_health WHERE product_id LIKE 'L99%';
+DELETE FROM team_feedback WHERE product_id LIKE 'L99%';
+DELETE FROM promo_price WHERE product_id LIKE 'L99%';
+DELETE FROM product_cost WHERE product_id LIKE 'L99%';
+DELETE FROM repeat_order WHERE product_id LIKE 'L99%';
+DELETE FROM display_branch WHERE product_id LIKE 'L99%';
+DELETE FROM stock_now WHERE product_id LIKE 'L99%';
+DELETE FROM stock_month WHERE product_id LIKE 'L99%';
+DELETE FROM sales_branch_month WHERE product_id LIKE 'L99%';
+DELETE FROM sales_month WHERE product_id LIKE 'L99%';
+DELETE FROM product WHERE product_id LIKE 'L99%';
+SET SQL_SAFE_UPDATES = 1;
